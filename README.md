@@ -48,9 +48,18 @@ RepairSaathi replaces complex forms with a voice-first workflow:
 No API keys or secrets are required.
 
 ```bash
-git clone <your-repo-url>
-cd repairsaathi
+git clone https://github.com/hkminhass/RepairSaathi.git
+```
+
+```bash
+cd RepairSaathi
+```
+
+```bash
 cp .env.example .env
+```
+
+```bash
 docker compose up --build
 ```
 
@@ -58,6 +67,18 @@ Once running:
 - **Web App**: `http://localhost:3000`
 - **Backend API Health**: `http://localhost:4000/api/health`
 - **SQLite Persistence**: Stored in Docker volume `repairsaathi_data` at `/app/data/repairsaathi.db`.
+
+To stop containers:
+
+```bash
+docker compose stop
+```
+
+To stop containers and remove them (keep the data volume):
+
+```bash
+docker compose down
+```
 
 ---
 
