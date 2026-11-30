@@ -55,17 +55,10 @@ function getSpeechRecognitionCtor(): SpeechCtor | null {
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
 }
 
-function computeJobDraftFormMissing(
-  extracted: ParsedVoiceCommand['extracted'],
-  appointmentLocal: string
-): string[] {
+function computeJobDraftFormMissing(extracted: ParsedVoiceCommand['extracted'], _appointmentLocal: string): string[] {
   const missing: string[] = [];
   if (!extracted.customerName?.trim()) missing.push('customerName');
   if (!extracted.service?.trim()) missing.push('service');
-  const appointmentAt = appointmentLocal
-    ? fromDatetimeLocalValue(appointmentLocal)
-    : extracted.appointmentAt;
-  if (!appointmentAt) missing.push('appointmentAt');
   return missing;
 }
 
@@ -96,7 +89,7 @@ interface VoiceTurn {
 interface Props {
   settings: BusinessSettings;
   onLanguageChange: (lang: VoiceLanguage) => void;
-  onDataChanged: () => void;
+  onDataChanged: () => void | Promise<void>;
   onWorkNavigate?: (target: WorkNavigationTarget) => void;
   initialTranscript?: string;
   embedded?: boolean;
@@ -240,9 +233,11 @@ export function VoiceAssistantView({
         speakText(result.assistantReply);
         setIsProcessing(false);
         return;
-      } else if (result.jobDraft) {
+      }
+
+      if (result.jobDraft) {
         setJobDraft(result.jobDraft);
-      } else if (result.intent !== 'CREATE_JOB') {
+      } else if (result.intent !== 'CREATE_JOB' || result.requiresConfirmation) {
         setJobDraft(null);
       }
 
@@ -463,7 +458,7 @@ export function VoiceAssistantView({
       setParsed(null);
       setJobDraft(null);
       setTranscript('');
-      onDataChanged();
+      await Promise.resolve(onDataChanged());
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : t('voice.error.save'));
     } finally {
@@ -493,11 +488,14 @@ export function VoiceAssistantView({
     setIsConfirming(true);
     setErrorMsg(null);
     try {
+      const appointmentAt =
+        appointmentLocal ? fromDatetimeLocalValue(appointmentLocal) : editableExtracted.appointmentAt;
       const extractedPayload =
         parsed.intent === 'CREATE_JOB'
           ? {
               ...editableExtracted,
-              appointmentAt: appointmentLocal ? fromDatetimeLocalValue(appointmentLocal) : editableExtracted.appointmentAt,
+              appointmentAt,
+              jobStatus: (appointmentAt ? 'Scheduled' : 'New') as JobStatus,
             }
           : editableExtracted;
 
@@ -524,7 +522,7 @@ export function VoiceAssistantView({
       setParsed(null);
       setJobDraft(null);
       setTranscript('');
-      onDataChanged();
+      await Promise.resolve(onDataChanged());
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : t('voice.error.save'));
     } finally {

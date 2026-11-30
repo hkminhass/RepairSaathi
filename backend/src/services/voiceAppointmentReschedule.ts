@@ -14,16 +14,34 @@ import {
 } from './voiceDateTime.js';
 
 export function isAppointmentRescheduleRequest(lower: string): boolean {
-  const changeVerb =
-    /\b(change|badal|badlun|badla|shift|reschedule|move|update|set|kar\s*do|kardo|karo|kara|kr\s*do|kar\s*dij|kar\s*de|karun|karnar|ठेव)\b/i.test(
-      lower,
-    );
   const apptNoun =
     /\b(appointment|appt|time|timing|samay|vel|waqt|schedule)\b/i.test(lower) ||
     /\b(?:ka|ki|ke|chi|che|cha)\s+(?:time|appointment|samay|vel|waqt)\b/i.test(lower);
+
+  /** New booking — not moving an existing job. */
+  if (
+    /\b(?:book|schedule)\b/i.test(lower) &&
+    (/\bappointment\b/i.test(lower) || /\b(?:job|kaam)\b/i.test(lower))
+  ) {
+    return false;
+  }
+  if (/\b(?:add|naya|new|create|bnao|banao)\b/i.test(lower) && /\b(?:job|kaam|appointment)\b/i.test(lower)) {
+    return false;
+  }
+
+  const changeVerb =
+    /\b(change|badal|badlun|badla|shift|reschedule|move|update|set|kar\s*do|kardo|kr\s*do|kar\s*dij|kar\s*de|karun|karnar|ठेव)\b/i.test(
+      lower,
+    );
+  const softKaroReschedule =
+    /\b(?:karo|kara)\b/i.test(lower) &&
+    apptNoun &&
+    !/\b(?:book|schedule|add|naya|new|create)\b/i.test(lower);
+
   const englishReschedule = /\b(?:change|move|reschedule)\s+.+'s\s+appointment\b/i.test(lower);
   if (englishReschedule) return true;
   if (/\b(?:kar\s*do|kardo)\b/i.test(lower) && apptNoun) return true;
+  if (softKaroReschedule) return true;
   if (!changeVerb) return false;
   return apptNoun;
 }

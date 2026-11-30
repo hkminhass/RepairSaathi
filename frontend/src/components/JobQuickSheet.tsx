@@ -16,7 +16,7 @@ interface Props {
   job: Job;
   customer?: Customer;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: () => void | Promise<void>;
 }
 
 export function JobQuickSheet({ job, customer, onClose, onSaved }: Props) {
@@ -78,7 +78,7 @@ export function JobQuickSheet({ job, customer, onClose, onSaved }: Props) {
         notes: job.notes,
       });
       setSuccess(t('jobSheet.saved'));
-      onSaved();
+      await Promise.resolve(onSaved());
     } catch (err) {
       setError(err instanceof Error ? err.message : t('jobs.saveError'));
     } finally {

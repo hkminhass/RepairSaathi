@@ -25,6 +25,7 @@ import {
 import {
   extractAppointmentFromText,
   hasExplicitCalendarDate,
+  normalizeSpeechDateTimeTokens,
   parseVoiceClock,
   setVoiceNlpTestNow,
   type AppointmentIssue,
@@ -308,6 +309,20 @@ function parseSpokenNumberWords(text: string): number | undefined {
   return undefined;
 }
 
+/** Ignore digit runs glued to clock times (e.g. `4:00 estimated` → false `00` estimate). */
+function pickEstimatedFromMatches(matches: RegExpMatchArray[], lower: string): number | undefined {
+  const candidates: number[] = [];
+  for (const m of matches) {
+    const idx = m.index ?? 0;
+    if (idx > 0 && lower[idx - 1] === ':') continue;
+    const val = Number(m[1]);
+    if (!Number.isFinite(val) || val < 50) continue;
+    candidates.push(val);
+  }
+  if (candidates.length === 0) return undefined;
+  return candidates[candidates.length - 1];
+}
+
 export function extractAmounts(normalized: string): { estimatedCost?: number; paymentAmount?: number; anyAmount?: number } {
   const lower = normalized.toLowerCase();
   let estimatedCost: number | undefined;
@@ -317,7 +332,11 @@ export function extractAmounts(normalized: string): { estimatedCost?: number; pa
   const isJobCostContext = /\b(estimate|estimated|andaje|anuman|anumaan|kharch|bill|cost)\b/i.test(lower);
   const isPaymentContext = /\b(diye|diya|dile|paid|mila|mile|received|jama|payment ne)\b/i.test(lower) && !isJobCostContext;
 
-  const costIs = lower.match(/\b(?:the\s+)?cost\s+is\s+(?:₹|rs\.?|inr)?\s*(\d{2,7})\b/);
+  const costIs =
+    lower.match(/\b(?:the\s+)?cost\s+is\s+(?:₹|rs\.?|inr|rupaye|rupees)?\s*(\d{2,7})\b/) ||
+    lower.match(
+      /\bestimated\s+cost\s+is\s+(?:₹|rs\.?|inr|rupaye|rupees)?\s*(\d{2,7})\b/
+    );
   if (costIs) {
     estimatedCost = Number(costIs[1]);
   }
@@ -328,8 +347,9 @@ export function extractAmounts(normalized: string): { estimatedCost?: number; pa
     lower.matchAll(/(\d{2,7})\s*(?:rupaye|rupees|rs|inr)?\s*(?:ka\s*)?(?:estimate|estimated|andaje|anuman|anumaan|kharch|cost|bill)/gi)
   );
   const allEst = [...estMatches, ...estMatches2];
-  if (allEst.length > 0) {
-    estimatedCost = Number(allEst[allEst.length - 1][1]);
+  const pickedEst = pickEstimatedFromMatches(allEst, lower);
+  if (pickedEst !== undefined) {
+    estimatedCost = Math.max(estimatedCost ?? 0, pickedEst);
   }
 
   const payMatches = Array.from(
@@ -359,7 +379,12 @@ export function extractAmounts(normalized: string): { estimatedCost?: number; pa
     anyAmount = parseSpokenNumberWords(lower);
   }
 
-  const est = estimatedCost ?? (isJobCostContext ? anyAmount : undefined);
+  const est =
+    estimatedCost != null && estimatedCost > 0
+      ? estimatedCost
+      : isJobCostContext && anyAmount != null && anyAmount > 0
+        ? anyAmount
+        : undefined;
   const pay = paymentAmount ?? (isPaymentContext ? anyAmount : !isJobCostContext ? anyAmount : undefined);
 
   return {
@@ -424,7 +449,7 @@ export function extractService(normalized: string): string | undefined {
 }
 
 const STOPWORDS = new Set([
-  'aaj', 'kal', 'parso', 'naya', 'new', 'add', 'create', 'job', 'kaam', 'customer',
+  'aaj', 'kal', 'kaal', 'cal', 'parso', 'parson', 'perso', 'naya', 'new', 'add', 'create', 'job', 'kaam', 'customer',
   'kitne', 'kitna', 'kitni', 'kiska', 'payment', 'paisa', 'paise', 'rupaye', 'abhi',
   'baaki', 'pending', 'today', 'tomorrow', 'upcoming', 'dashboard', 'summary', 'is',
   'mahine', 'show', 'dikhao', 'batao', 'please', 'karo', 'kardo', 'hai', 'hain',
@@ -443,7 +468,7 @@ const NOT_A_PERSON_NAME = new Set([
   'rupee', 'hazaar', 'hazar', 'thousand', 'hundred', 'two', 'three', 'four', 'five', 'book',
   'schedule', 'karna', 'appointment', 'complete', 'completed', 'progress', 'cancel', 'scheduled',
   'amount', 'price', 'rate', 'type', 'work', 'works', 'time', 'baje', 'vajta', 'am', 'pm',
-  'ko', 'liye', 'ke', 'ka', 'ki',
+  'ko', 'liye', 'ke', 'ka', 'ki', 'udya', 'udhya', 'tomorrow',
   'main', 'mai', 'mein', 'mujhe', 'hum', 'hun', 'hoon', 'hu',
 ]);
 
@@ -551,6 +576,7 @@ function collectCustomerNameCandidates(normalized: string): string[] {
   }
 
   const possessivePatterns = [
+    /\b([A-Za-z][A-Za-z'-]{1,23})\s+ke\s+liye\b/gi,
     /\b([A-Za-z]{2,24})\s+(?:ka|ki|ke|'s)\b/gi,
     /\b([A-Za-z]{2,24}\s+[A-Za-z]{2,24})\s+(?:ka|ki|ke|'s)\b/gi,
     /\b([A-Za-z]{2,24})\s+ke\s+ghar\b/gi,
@@ -571,9 +597,10 @@ function collectCustomerNameCandidates(normalized: string): string[] {
     /\b(?:task|tasks|job|jobs)\s+for\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\b/gi,
     /\bfor\s+([A-Za-z]{2,24})\s+to\b/gi,
     /\b(?:job|repair|service)\s+for\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\b/gi,
-    /\bfor\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\s+(?:tomorrow|today|kal|aaj|parso)\b/gi,
+    /\bfor\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\s+(?:tomorrow|today|kal|kaal|cal|aaj|parso|parson|perso)\b/gi,
     /\b([A-Za-z]{2,24})\s+called\s+for\b/gi,
-    /\b(?:customer|client|add)\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\b/gi,
+    /\b(?:customer|client)\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\b/gi,
+    /\badd\s+(?!karo\b|karda\b|karna\b|create\b|naya\b|new\b|job\b|kaam\b)([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\b/gi,
     /\bfrom\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\b/gi,
     /\bchange\s+([A-Za-z]{2,24})(?:'s)?\s+(?:appointment|time)\b/gi,
     /\b([A-Za-z]{2,24})(?:'s)?\s+appointment\s+to\b/gi,
@@ -932,18 +959,19 @@ export function interpretDeterministically(transcript: string): ParsedVoiceComma
   const settings = getSettings();
   const lang = settings.response_language;
   const normalized = applyCorrections(normalizeMultilingualText(transcript));
-  const lower = normalized.toLowerCase();
+  const speechNormalized = applyCorrections(normalizeSpeechDateTimeTokens(normalized));
+  const lower = speechNormalized.toLowerCase();
 
-  const customerExtraction = extractCustomerName(normalized);
+  const customerExtraction = extractCustomerName(speechNormalized);
   const customerName = customerExtraction.name;
-  const service = extractService(normalized);
-  const phone = extractPhone(normalized);
-  const appt = extractAppointment(normalized);
+  const service = extractService(speechNormalized);
+  const phone = extractPhone(speechNormalized);
+  const appt = extractAppointment(speechNormalized);
   let appointmentAt = appt.appointmentAt;
   let appointmentDisplay = appt.appointmentDisplay;
   let apptIssue = appt.issue;
-  const { estimatedCost, paymentAmount } = extractAmounts(normalized);
-  const detectedStatus = extractJobStatus(normalized);
+  const { estimatedCost, paymentAmount } = extractAmounts(speechNormalized);
+  const detectedStatus = extractJobStatus(speechNormalized);
 
   if (
     detectedStatus === 'Completed' &&
@@ -1024,6 +1052,8 @@ export function interpretDeterministically(transcript: string): ParsedVoiceComma
   if (
     isAppointmentRescheduleRequest(lower) &&
     !/\b(add|naya|new|book|create)\s+(?:job|kaam|customer)\b/i.test(lower) &&
+    !/\b(?:book|schedule)\b.*\bappointment\b/i.test(lower) &&
+    !/\bappointment\b.*\b(?:book|schedule)\b/i.test(lower) &&
     !(service && /\b(estimate|repair job|kaam add)\b/i.test(lower) && !/\b(change|badal|shift|reschedule|kar\s*do)\b/i.test(lower))
   ) {
     const rescheduleParse = tryInterpretAppointmentReschedule({

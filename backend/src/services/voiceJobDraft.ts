@@ -182,6 +182,7 @@ function stripEmpty(extracted: ParsedVoiceCommand['extracted']): Partial<JobVoic
   const out: Partial<JobVoiceDraftExtracted> = {};
   for (const [k, v] of Object.entries(extracted)) {
     if (v === undefined || v === null || v === '') continue;
+    if (k === 'estimatedCost' && typeof v === 'number' && v <= 0) continue;
     (out as Record<string, unknown>)[k] = v;
   }
   return out;
@@ -275,7 +276,6 @@ export function finalizeJobDraft(
       en: `Confirm saving "${service}" job for ${displayName}? (${status}${apptPart}${costPart})`,
     }),
     jobDraft: null,
-    draftCleared: true,
   };
 }
 

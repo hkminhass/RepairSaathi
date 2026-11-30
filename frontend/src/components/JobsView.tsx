@@ -139,7 +139,7 @@ export function JobsView({ jobs, customers, onRefresh }: Props) {
         await api.createJob(payload);
       }
       setModalOpen(false);
-      onRefresh();
+      await Promise.resolve(onRefresh());
     } catch (err) {
       setError(err instanceof Error ? err.message : t('jobs.saveError'));
     } finally {

@@ -140,8 +140,8 @@ export function HomeView({ data, settings, customers, onLanguageChange, onRefres
           job={activeJob}
           customer={customerForJob(activeJob)}
           onClose={() => setActiveJob(null)}
-          onSaved={() => {
-            onRefresh();
+          onSaved={async () => {
+            await Promise.resolve(onRefresh());
             setActiveJob(null);
           }}
         />

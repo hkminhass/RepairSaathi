@@ -112,6 +112,32 @@ test('customer name + job fields — flexible word order (CREATE_JOB)', () => {
     serviceMatch: /AC Repair/i,
     appointmentHour: `${getIstDateStr(2)}T14:00:00+05:30`,
   });
+
+  assertJobExtraction('Raj ke liye cal appointment book karo 2:00 ki AC repair', {
+    customerName: 'Raj',
+    serviceMatch: /AC/i,
+    appointmentHour: `${getIstDateStr(1)}T14:00:00+05:30`,
+  });
+
+  assertJobExtraction(
+    'Rani ke liye TV repair job add karo cal dopahar 2:00 the estimate is Rs 2000',
+    {
+      customerName: 'Rani',
+      serviceMatch: /TV Repair/i,
+      cost: 2000,
+      appointmentHour: `${getIstDateStr(1)}T14:00:00+05:30`,
+    },
+  );
+
+  assertJobExtraction(
+    'Rahul ke liye AC repair ka job bnao cal Sham 4:00 estimated cost is Rs 2000',
+    {
+      customerName: 'Rahul',
+      serviceMatch: /AC/i,
+      cost: 2000,
+      appointmentHour: `${getIstDateStr(1)}T16:00:00+05:30`,
+    },
+  );
 });
 
 test('customer name — missing and ambiguous', () => {

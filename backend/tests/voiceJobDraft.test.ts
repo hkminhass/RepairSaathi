@@ -75,6 +75,8 @@ test('multi-turn job draft — confirm saves via API', async () => {
   const step1 = await interpretVoiceCommand('TV repair karna hai kal 2 baje. Cost 2000 rupaye.');
   const step2 = await interpretVoiceCommand('Ram', { jobDraft: step1.jobDraft as JobVoiceDraft });
   assert.equal(step2.requiresConfirmation, true);
+  assert.equal(step2.draftCleared, undefined);
+  assert.equal(step2.jobDraft, null);
 
   const { server, baseUrl } = await startTestServer();
   try {
