@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { findCustomersByNameForVoice, formatInr, getSettings } from './businessService.js';
 import type { JobStatus, ParsedVoiceCommand, ResponseLanguage } from '../types.js';
 import type { CustomerNameExtraction } from './voiceNlp.js';
+import { normalizeSpeechDateTimeTokens } from './voiceDateTime.js';
 
 export type JobVoiceDraftExtracted = ParsedVoiceCommand['extracted'];
 
@@ -102,7 +103,7 @@ export function parseDraftFieldCorrections(
 
   const timeKar =
     /\b(\d{1,2})(?::(\d{2}))?\s*(?:baje|am|pm)?\s*(?:kar\s*do|kardo|kr\s*do)\b/i.test(lower) ||
-    /\b(subah|dopahar|shaam|kal|aaj|parso)\b/i.test(lower);
+    /\b(subah|dopahar|shaam|kal|kaal|cal|aaj|parso)\b/i.test(lower);
   if (timeKar || current.appointmentAt) {
     const dayCue = draft ? draftTranscriptDayCue(draft) : '';
     const appt = nlp.extractAppointment(`${dayCue} ${normalized}`.trim());
@@ -121,7 +122,7 @@ function tokensCount(lower: string): number {
 }
 
 function draftTranscriptDayCue(draft: { transcripts: string[] }): string {
-  const blob = draft.transcripts.join(' ').toLowerCase();
+  const blob = normalizeSpeechDateTimeTokens(draft.transcripts.join(' ').toLowerCase());
   if (/\bparso\b/.test(blob)) return 'parso';
   if (/\b(kal|tomorrow|udya)\b/.test(blob)) return 'kal';
   if (/\b(aaj|today)\b/.test(blob)) return 'aaj';

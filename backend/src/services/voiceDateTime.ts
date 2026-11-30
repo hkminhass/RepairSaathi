@@ -84,6 +84,7 @@ export function normalizeSpeechDateTimeTokens(text: string): string {
     .replace(/\bperso\b/gi, 'parso')
     .replace(/\bnarso\b/gi, 'parso')
     .replace(/\bkaal\b/gi, 'kal')
+    .replace(/\bcal\b/gi, 'kal')
     .replace(/\bguruvar\b/gi, 'guruvar')
     .replace(/\bguruvaar\b/gi, 'guruvaar')
     .replace(/\bguruwar\b/gi, 'guruvar')

@@ -179,6 +179,10 @@ export type MessageKey =
   | 'jobs.descriptionPlaceholder'
   | 'jobs.updateStatusAria'
   | 'jobs.editJob'
+  | 'jobs.deleteJob'
+  | 'jobs.deleteConfirm'
+  | 'jobs.deleteError'
+  | 'jobSheet.deleteJob'
   | 'status.New'
   | 'status.Scheduled'
   | 'status.In Progress'
@@ -197,6 +201,7 @@ export type MessageKey =
   | 'common.saving'
   | 'common.close'
   | 'common.edit'
+  | 'common.delete'
   | 'format.notScheduled'
   | 'format.dateDash'
   | 'header.pending'
@@ -401,6 +406,11 @@ const enBase: Record<MessageKey, string> = {
   'jobs.descriptionPlaceholder': 'Parts, problem description...',
   'jobs.updateStatusAria': 'Change job status',
   'jobs.editJob': 'Edit job',
+  'jobs.deleteJob': 'Delete job',
+  'jobs.deleteConfirm':
+    'Delete this job for {customer} — {service}? This cannot be undone. Any payments already recorded will stay on the customer.',
+  'jobs.deleteError': 'Could not delete job.',
+  'jobSheet.deleteJob': 'Delete this job',
   'status.New': 'New',
   'status.Scheduled': 'Scheduled',
   'status.In Progress': 'In progress',
@@ -419,6 +429,7 @@ const enBase: Record<MessageKey, string> = {
   'common.saving': 'Saving...',
   'common.close': 'Close',
   'common.edit': 'Edit',
+  'common.delete': 'Delete',
   'format.notScheduled': 'Not scheduled',
   'format.dateDash': '—',
   'header.pending': 'Due',
@@ -627,6 +638,11 @@ const hiBase = buildMessages(
     'jobs.descriptionPlaceholder': 'पार्ट्स, समस्या...',
     'jobs.updateStatusAria': 'स्टेटस बदलें',
     'jobs.editJob': 'काम बदलें',
+    'jobs.deleteJob': 'काम हटाएं',
+    'jobs.deleteConfirm':
+      '{customer} — {service} का यह काम हटाएं? वापस नहीं होगा। जो पेमेंट दर्ज हैं वे ग्राहक पर रहेंगे।',
+    'jobs.deleteError': 'काम हट नहीं सका।',
+    'jobSheet.deleteJob': 'यह काम हटाएं',
     'status.New': 'नया',
     'status.Scheduled': 'शेड्यूल',
     'status.In Progress': 'चल रहा',
@@ -645,6 +661,7 @@ const hiBase = buildMessages(
     'common.saving': 'सेव हो रहा है...',
     'common.close': 'बंद',
     'common.edit': 'बदलें',
+    'common.delete': 'हटाएं',
     'format.notScheduled': 'समय नहीं',
     'format.dateDash': '—',
     'header.pending': 'बाकी',
@@ -845,6 +862,11 @@ const mrBase = buildMessages(
     'jobs.descriptionPlaceholder': 'पार्ट्स, समस्या...',
     'jobs.updateStatusAria': 'स्थिती बदला',
     'jobs.editJob': 'काम बदला',
+    'jobs.deleteJob': 'काम काढा',
+    'jobs.deleteConfirm':
+      '{customer} — {service} हा काम काढायचा? परत मिळणार नाही. नोंद केलेले पेमेंट ग्राहकावरच राहतील.',
+    'jobs.deleteError': 'काम काढता आले नाही.',
+    'jobSheet.deleteJob': 'हा काम काढा',
     'status.New': 'नवीन',
     'status.Scheduled': 'शेड्यूल',
     'status.In Progress': 'चालू',
@@ -863,6 +885,7 @@ const mrBase = buildMessages(
     'common.saving': 'जतन होत आहे...',
     'common.close': 'बंद',
     'common.edit': 'बदला',
+    'common.delete': 'काढा',
     'format.notScheduled': 'वेळ नाही',
     'format.dateDash': '—',
     'header.pending': 'बाकी',

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Edit2, IndianRupee, MapPin, Phone, Plus, Search, User, X } from 'lucide-react';
+import { Edit2, IndianRupee, MapPin, Phone, Plus, Search, Trash2, User, X } from 'lucide-react';
 import { api } from '../api';
 import type { Customer, Job, Payment } from '../types';
 import { createIdempotencyKey, formatINR } from '../utils/format';
@@ -7,6 +7,7 @@ import { PAYMENT_METHODS, type MessageKey } from '../i18n/messages';
 import { JobStatusBadge, PaymentStatusBadge } from './StatusBadge';
 import { useI18n } from '../i18n/I18nProvider';
 import { useLocalizedFormat } from '../i18n/useFormat';
+import { deleteJobAfterConfirm } from '../utils/jobDelete';
 
 interface Props {
   customers: Customer[];
@@ -396,6 +397,15 @@ export function CustomersView({
                   t={t}
                   formatIndianDateTime={formatIndianDateTime}
                   onClose={() => setDetail(null)}
+                  onDeleteJob={async (job) => {
+                    const ok = await deleteJobAfterConfirm(
+                      job.id,
+                      t('jobs.deleteConfirm', { customer: job.customer_name, service: job.service_type }),
+                    );
+                    if (!ok) return;
+                    await openDetail(detail.customer.id);
+                    onRefresh();
+                  }}
                 />
               )
             )}
@@ -420,11 +430,13 @@ function DetailPanel({
   t,
   formatIndianDateTime,
   onClose,
+  onDeleteJob,
 }: {
   detail: { customer: Customer; jobs: Job[]; payments: Payment[] };
   t: (k: MessageKey, v?: Record<string, string>) => string;
   formatIndianDateTime: (iso: string | null | undefined) => string;
   onClose: () => void;
+  onDeleteJob: (job: Job) => Promise<void>;
 }) {
   const c = detail.customer;
   return (
@@ -474,9 +486,20 @@ function DetailPanel({
                   </div>
                   <p className="text-xs text-charcoal/55 mt-0.5">{formatIndianDateTime(j.appointment_at)}</p>
                 </div>
-                <div className="text-right shrink-0">
-                  <p className="font-bold text-charcoal">{formatINR(j.total_cost)}</p>
-                  <p className="text-xs text-charcoal/55">{t('customers.detail.balance', { amount: formatINR(j.balance) })}</p>
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="text-right">
+                    <p className="font-bold text-charcoal">{formatINR(j.total_cost)}</p>
+                    <p className="text-xs text-charcoal/55">{t('customers.detail.balance', { amount: formatINR(j.balance) })}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteJob(j)}
+                    className="min-h-[44px] min-w-[44px] rounded-xl border border-rose-200 flex items-center justify-center text-rose-700 hover:bg-rose-50"
+                    aria-label={t('jobs.deleteJob')}
+                    title={t('jobs.deleteJob')}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
               </li>
             ))}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { IndianRupee, Loader2, X } from 'lucide-react';
+import { IndianRupee, Loader2, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import type { Customer, Job, JobStatus } from '../types';
 import { createIdempotencyKey, formatINR, fromDatetimeLocalValue, toDatetimeLocalValue } from '../utils/format';
@@ -8,6 +8,7 @@ import { JobStatusBadge, PaymentStatusBadge } from './StatusBadge';
 import { useI18n } from '../i18n/I18nProvider';
 import { PAYMENT_METHODS, type MessageKey } from '../i18n/messages';
 import { useLocalizedFormat } from '../i18n/useFormat';
+import { deleteJobAfterConfirm } from '../utils/jobDelete';
 
 const QUICK_STATUSES: JobStatus[] = ['Scheduled', 'In Progress', 'Completed', 'Cancelled'];
 
@@ -22,6 +23,7 @@ export function JobQuickSheet({ job, customer, onClose, onSaved }: Props) {
   const { t } = useI18n();
   const { formatIndianDateTime } = useLocalizedFormat();
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -81,6 +83,24 @@ export function JobQuickSheet({ job, customer, onClose, onSaved }: Props) {
       setError(err instanceof Error ? err.message : t('jobs.saveError'));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function removeJob() {
+    setDeleting(true);
+    setError(null);
+    try {
+      const ok = await deleteJobAfterConfirm(
+        job.id,
+        t('jobs.deleteConfirm', { customer: job.customer_name, service: job.service_type }),
+      );
+      if (!ok) return;
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('jobs.deleteError'));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -218,13 +238,24 @@ export function JobQuickSheet({ job, customer, onClose, onSaved }: Props) {
           )}
         </div>
 
-        <div className="flex flex-col-reverse gap-2 mt-4 pt-2 pb-1">
-          <button type="button" onClick={onClose} className="rs-btn-secondary">
-            {t('common.close')}
+        <div className="flex flex-col gap-2 mt-4 pt-2 pb-1">
+          <button
+            type="button"
+            disabled={deleting || saving}
+            onClick={() => void removeJob()}
+            className="w-full min-h-[44px] rounded-xl border border-rose-200 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 inline-flex items-center justify-center gap-2"
+          >
+            {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+            {t('jobSheet.deleteJob')}
           </button>
-          <button type="button" disabled={saving} onClick={() => void saveJob()} className="rs-btn-primary">
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : t('common.save')}
-          </button>
+          <div className="flex flex-col-reverse gap-2">
+            <button type="button" onClick={onClose} className="rs-btn-secondary">
+              {t('common.close')}
+            </button>
+            <button type="button" disabled={saving || deleting} onClick={() => void saveJob()} className="rs-btn-primary">
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : t('common.save')}
+            </button>
+          </div>
         </div>
       </div>
     </div>

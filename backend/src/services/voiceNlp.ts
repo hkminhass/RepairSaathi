@@ -1079,8 +1079,8 @@ export function interpretDeterministically(transcript: string): ParsedVoiceComma
   }
 
   // 5. Query: Upcoming / tomorrow jobs
-  if (/\b(kal|tomorrow|upcoming|aane wale)\b/i.test(lower) && /\b(job|jobs|kaam|appointment|appointments|pending|dikhao|batao|list|show)\b/i.test(lower) && !/\b(add|create|naya|repair|service|estimate)\b/i.test(lower)) {
-    const tf = /\b(kal|tomorrow)\b/i.test(lower) ? 'tomorrow' : 'upcoming';
+  if (/\b(kal|kaal|cal|tomorrow|upcoming|aane wale)\b/i.test(lower) && /\b(job|jobs|kaam|appointment|appointments|pending|dikhao|batao|list|show)\b/i.test(lower) && !/\b(add|create|naya|repair|service|estimate)\b/i.test(lower)) {
+    const tf = /\b(kal|kaal|cal|tomorrow)\b/i.test(lower) ? 'tomorrow' : 'upcoming';
     const qa = buildJobsQueryAnswer(lang, tf, /\bpending\b/i.test(lower));
     return {
       intent: 'LIST_UPCOMING_JOBS',

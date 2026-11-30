@@ -47,6 +47,7 @@ test('relative days — tomorrow, parso, offsets', () => {
   expectIso('tomorrow at 4 pm', '2026-11-30T16:00:00+05:30');
   expectIso('kal dopahar 2 baje', '2026-11-30T14:00:00+05:30');
   expectIso('kaal dopahar 2 baje', '2026-11-30T14:00:00+05:30');
+  expectIso('cal dopahar 2 baje', '2026-11-30T14:00:00+05:30');
   expectIso('parso subah 11 baje', '2026-12-01T11:00:00+05:30');
   expectIso('parson subah 11 baje', '2026-12-01T11:00:00+05:30');
   expectIso('day after tomorrow at 3 pm', '2026-12-01T15:00:00+05:30');

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Calendar, Edit2, Plus, Search, X } from 'lucide-react';
+import { Calendar, Edit2, Plus, Search, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import type { Customer, Job, JobStatus } from '../types';
 import { formatINR, fromDatetimeLocalValue, toDatetimeLocalValue } from '../utils/format';
@@ -7,6 +7,7 @@ import { JobStatusBadge, PaymentStatusBadge } from './StatusBadge';
 import { useI18n } from '../i18n/I18nProvider';
 import { JOB_STATUSES, type MessageKey } from '../i18n/messages';
 import { useLocalizedFormat } from '../i18n/useFormat';
+import { deleteJobAfterConfirm } from '../utils/jobDelete';
 
 const STATUS_TABS: Array<'All' | JobStatus> = ['All', 'New', 'Scheduled', 'In Progress', 'Completed', 'Cancelled'];
 
@@ -32,6 +33,7 @@ export function JobsView({ jobs, customers, onRefresh }: Props) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Job | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [form, setForm] = useState({
@@ -91,6 +93,25 @@ export function JobsView({ jobs, customers, onRefresh }: Props) {
   async function handleStatusChange(jobId: number, nextStatus: JobStatus) {
     await api.updateJob(jobId, { status: nextStatus });
     onRefresh();
+  }
+
+  function deleteConfirmMessage(job: Job) {
+    return t('jobs.deleteConfirm', { customer: job.customer_name, service: job.service_type });
+  }
+
+  async function handleDeleteJob(job: Job, closeModalAfter = false) {
+    setDeleting(true);
+    setError(null);
+    try {
+      const ok = await deleteJobAfterConfirm(job.id, deleteConfirmMessage(job));
+      if (!ok) return;
+      if (closeModalAfter) setModalOpen(false);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('jobs.deleteError'));
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -204,6 +225,16 @@ export function JobsView({ jobs, customers, onRefresh }: Props) {
                   >
                     <Edit2 className="w-4 h-4" />
                   </button>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => void handleDeleteJob(job)}
+                    className="min-h-[44px] min-w-[44px] rounded-xl border border-rose-200 flex items-center justify-center text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                    title={t('jobs.deleteJob')}
+                    aria-label={t('jobs.deleteJob')}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
             </div>
@@ -289,11 +320,21 @@ export function JobsView({ jobs, customers, onRefresh }: Props) {
                 />
               </div>
               {error && <p className="text-sm font-medium text-rose-700">{error}</p>}
+              {editing && (
+                <button
+                  type="button"
+                  disabled={deleting || saving}
+                  onClick={() => void handleDeleteJob(editing, true)}
+                  className="w-full min-h-[44px] rounded-xl border border-rose-200 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                >
+                  {t('jobs.deleteJob')}
+                </button>
+              )}
               <div className="flex flex-col-reverse sm:flex-row gap-2 pt-2 pb-2">
                 <button type="button" onClick={() => setModalOpen(false)} className="rs-btn-secondary flex-1">
                   {t('common.cancel')}
                 </button>
-                <button type="submit" disabled={saving} className="rs-btn-primary flex-1">
+                <button type="submit" disabled={saving || deleting} className="rs-btn-primary flex-1">
                   {saving ? t('common.saving') : t('common.save')}
                 </button>
               </div>
