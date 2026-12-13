@@ -22,7 +22,8 @@ import {
   updateSettings,
 } from '../services/businessService.js';
 import { interpretVoiceCommand } from '../services/voiceNlp.js';
-import type { JobStatus } from '../types.js';
+import { cancelUpdateDraft, confirmUpdateDraft, UpdateDraftError } from '../services/voiceUpdateDraft.js';
+import type { JobStatus, VoiceUpdateDraftPayload } from '../types.js';
 
 export const apiRouter = Router();
 
@@ -255,9 +256,48 @@ const jobDraftSchema = z
   .optional()
   .nullable();
 
+const conversationSchema = z
+  .object({
+    conversationId: z.string().min(8),
+    activeAction: z.enum(['CREATE_JOB', 'MARK_JOB_COMPLETE', 'RECORD_PAYMENT', 'CHECK_BALANCE', 'LIST_PENDING_PAYMENTS']),
+    pendingQuestion: z.enum(['CUSTOMER_NAME', 'SERVICE', 'JOB', 'AMOUNT', 'APPOINTMENT', 'PICK_LIST']).nullable(),
+    listScope: z.enum(['today_jobs', 'open_jobs', 'outstanding_customers']).nullable().optional(),
+    allowedJobIds: z.array(z.number().int().positive()).optional().default([]),
+    allowedCustomerIds: z.array(z.number().int().positive()).optional().default([]),
+    collectedSlots: z
+      .object({
+        customerName: z.string().optional(),
+        customerId: z.number().optional(),
+        service: z.string().optional(),
+        jobId: z.number().optional(),
+        amount: z.number().optional(),
+        estimatedCost: z.number().optional(),
+        appointmentPhrase: z.string().optional(),
+      })
+      .passthrough(),
+    missingSlots: z.array(z.string()),
+    activeCustomerId: z.number().nullable().optional(),
+    activeJobId: z.number().nullable().optional(),
+    activeDraftId: z.string().nullable().optional(),
+    conversationStatus: z.enum(['AWAITING_INPUT', 'READY', 'CANCELLED', 'EXPIRED', 'ANSWERED']),
+    createdAt: z.string(),
+    expiresAt: z.string(),
+    signature: z.string(),
+  })
+  .optional()
+  .nullable();
+
 const interpretSchema = z.object({
   transcript: z.string().trim().min(1, 'Transcript is empty').max(600),
   jobDraft: jobDraftSchema,
+  conversation: conversationSchema,
+  quickAction: z.enum(['CREATE_JOB', 'MARK_JOB_COMPLETE', 'RECORD_PAYMENT', 'CHECK_BALANCE', 'LIST_PENDING_PAYMENTS']).optional(),
+  conversationSelection: z
+    .object({
+      jobId: z.number().int().positive().optional(),
+      customerId: z.number().int().positive().optional(),
+    })
+    .optional(),
 });
 
 apiRouter.post('/voice/interpret', async (req, res) => {
@@ -268,6 +308,9 @@ apiRouter.post('/voice/interpret', async (req, res) => {
   }
   const result = await interpretVoiceCommand(parsed.data.transcript, {
     jobDraft: parsed.data.jobDraft as import('../services/voiceJobDraft.js').JobVoiceDraft | null | undefined,
+    conversation: parsed.data.conversation as import('../services/voiceConversation.js').VoiceConversation | null | undefined,
+    quickAction: parsed.data.quickAction,
+    conversationSelection: parsed.data.conversationSelection,
   });
   if (!result.requiresConfirmation && !result.needsClarification && result.queryResult) {
     logActivity('voice_query', `Voice query: "${parsed.data.transcript}"`, 'voice', null, parsed.data.transcript);
@@ -281,6 +324,7 @@ const confirmSchema = z.object({
     'CREATE_JOB',
     'UPDATE_JOB_STATUS',
     'UPDATE_JOB_APPOINTMENT',
+    'UPDATE_JOB_FIELD',
     'RECORD_PAYMENT',
   ]),
   transcript: z.string().optional().default(''),
@@ -298,7 +342,31 @@ const confirmSchema = z.object({
     jobStatus: jobStatusEnum.optional(),
     jobId: z.number().int().positive().optional(),
   }),
+  updateDraft: z
+    .object({
+      draftId: z.string().min(8),
+      action: z.enum(['UPDATE_JOB_FIELD', 'UPDATE_JOB_APPOINTMENT']),
+      jobId: z.number().int().positive(),
+      customerId: z.number().int().positive(),
+      field: z.enum(['estimate', 'service', 'phone', 'appointment', 'status']),
+      existingValue: z.string(),
+      proposedValue: z.string(),
+      recordUpdatedAt: z.string().min(1),
+      expiresAt: z.string().min(1),
+      signature: z.string().min(16),
+      displayExisting: z.string().optional().default(''),
+      displayProposed: z.string().optional().default(''),
+    })
+    .optional(),
 });
+
+function sendDraftError(res: import('express').Response, err: unknown): boolean {
+  if (err instanceof UpdateDraftError) {
+    res.status(err.status).json({ error: err.message });
+    return true;
+  }
+  return false;
+}
 
 apiRouter.post('/voice/confirm', (req, res) => {
   const parsed = confirmSchema.safeParse(req.body);
@@ -307,7 +375,7 @@ apiRouter.post('/voice/confirm', (req, res) => {
     return;
   }
 
-  const { intent, transcript, idempotency_key, extracted } = parsed.data;
+  const { intent, transcript, idempotency_key, extracted, updateDraft } = parsed.data;
 
   try {
     if (intent === 'CREATE_CUSTOMER') {
@@ -375,6 +443,59 @@ apiRouter.post('/voice/confirm', (req, res) => {
         ok: true,
         message: `${job.customer_name} ka "${job.service_type}" job (${job.status}) save ho gaya!`,
         job,
+      });
+      return;
+    }
+
+    if (
+      intent === 'UPDATE_JOB_FIELD' ||
+      (intent === 'UPDATE_JOB_APPOINTMENT' && updateDraft) ||
+      (intent === 'UPDATE_JOB_STATUS' && updateDraft)
+    ) {
+      if (!updateDraft) {
+        res.status(400).json({ error: 'A signed update confirmation is required.' });
+        return;
+      }
+      if (intent === 'UPDATE_JOB_FIELD' && updateDraft.field === 'appointment') {
+        res.status(400).json({ error: 'Use the appointment confirmation for a time change.' });
+        return;
+      }
+      if (intent === 'UPDATE_JOB_FIELD' && updateDraft.field === 'status') {
+        res.status(400).json({ error: 'Use the status confirmation for a status change.' });
+        return;
+      }
+      if (intent === 'UPDATE_JOB_APPOINTMENT' && updateDraft.field !== 'appointment') {
+        res.status(400).json({ error: 'This confirmation is not an appointment change.' });
+        return;
+      }
+      if (intent === 'UPDATE_JOB_STATUS' && updateDraft.field !== 'status') {
+        res.status(400).json({ error: 'This confirmation is not a status change.' });
+        return;
+      }
+      const writeValue =
+        updateDraft.field === 'estimate' && extracted.estimatedCost != null
+          ? String(extracted.estimatedCost)
+          : updateDraft.field === 'service'
+            ? extracted.service
+            : updateDraft.field === 'phone'
+              ? extracted.phone
+              : updateDraft.field === 'appointment'
+                ? extracted.appointmentAt || undefined
+                : updateDraft.field === 'status'
+                  ? extracted.jobStatus
+                  : undefined;
+      const saved = confirmUpdateDraft(updateDraft as VoiceUpdateDraftPayload, {
+        idempotencyKey: idempotency_key,
+        transcript,
+        clientJobId: extracted.jobId,
+        writeValue: writeValue ?? undefined,
+      });
+      res.status(saved.duplicate ? 200 : 200).json({
+        ok: true,
+        duplicate: saved.duplicate,
+        message: saved.message,
+        job: saved.job,
+        customer: saved.customer,
       });
       return;
     }
@@ -466,6 +587,22 @@ apiRouter.post('/voice/confirm', (req, res) => {
       });
     }
   } catch (err) {
+    if (sendDraftError(res, err)) return;
     res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to execute confirmed action' });
+  }
+});
+
+apiRouter.post('/voice/update-draft/cancel', (req, res) => {
+  const parsed = z.object({ updateDraft: confirmSchema.shape.updateDraft.unwrap() }).safeParse(req.body);
+  if (!parsed.success || !parsed.data.updateDraft) {
+    res.status(400).json({ error: 'A signed update confirmation is required.' });
+    return;
+  }
+  try {
+    const result = cancelUpdateDraft(parsed.data.updateDraft as VoiceUpdateDraftPayload);
+    res.json(result);
+  } catch (err) {
+    if (sendDraftError(res, err)) return;
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to cancel the update' });
   }
 });

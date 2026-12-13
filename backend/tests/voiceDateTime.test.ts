@@ -140,7 +140,7 @@ test('ordinal calendar dates with time (regression)', () => {
 
 test('draft time correction keeps day from prior turn', async () => {
   const { interpretVoiceCommand } = await import('../src/services/voiceNlp.ts');
-  const step1 = await interpretVoiceCommand('Ram ka TV repair kal dopahar. Estimate 1500.');
+  const step1 = await interpretVoiceCommand('Ram ka TV repair kal. Estimate 1500.');
   const draft = step1.jobDraft;
   assert.ok(draft);
   const step2 = await interpretVoiceCommand('3 baje', { jobDraft: draft });

@@ -84,11 +84,14 @@ export interface ActivityLog {
   created_at: string;
 }
 
+export type UpdateField = 'appointment' | 'estimate' | 'service' | 'status' | 'customer';
+
 export type VoiceIntent =
   | 'CREATE_CUSTOMER'
   | 'CREATE_JOB'
   | 'UPDATE_JOB_STATUS'
   | 'UPDATE_JOB_APPOINTMENT'
+  | 'UPDATE_JOB_FIELD'
   | 'RECORD_PAYMENT'
   | 'CHECK_PENDING_PAYMENTS'
   | 'LIST_TODAYS_JOBS'
@@ -121,6 +124,8 @@ export interface ParsedVoiceCommand {
     paymentMethod?: string;
     jobStatus?: JobStatus;
     jobId?: number;
+    /** Which field the utterance is trying to change. Confirm ignores this. */
+    updateField?: UpdateField;
     timeframe?: 'today' | 'tomorrow' | 'upcoming' | 'week' | 'month' | 'all';
     querySubject?: 'payments' | 'jobs' | 'revenue' | 'history' | 'summary';
   };
@@ -131,6 +136,72 @@ export interface ParsedVoiceCommand {
   };
   jobDraft?: JobVoiceDraftPayload | null;
   draftCleared?: boolean;
+  actionCancelled?: boolean;
+  /** User spoke an explicit save/confirm during CREATE_JOB review. */
+  jobReviewConfirm?: boolean;
+  /** Signed proposal. Interpret does not write it; confirm checks it before saving. */
+  updateDraft?: VoiceUpdateDraftPayload;
+  /** Client-held quick-action context. Interpret checks it and does not store it. */
+  conversation?: VoiceConversationPayload | null;
+  conversationChoices?: VoiceConversationChoices | null;
+}
+
+export interface VoiceConversationChoices {
+  kind: 'today_jobs' | 'open_jobs' | 'outstanding_customers';
+  jobs?: Array<{
+    jobId: number;
+    customerId: number;
+    customerName: string;
+    serviceType: string;
+    appointmentDisplay: string | null;
+    status: string;
+  }>;
+  customers?: Array<{
+    customerId: number;
+    name: string;
+    outstandingBalance: number;
+  }>;
+}
+
+export interface VoiceConversationPayload {
+  conversationId: string;
+  activeAction: 'CREATE_JOB' | 'MARK_JOB_COMPLETE' | 'RECORD_PAYMENT' | 'CHECK_BALANCE' | 'LIST_PENDING_PAYMENTS';
+  pendingQuestion: 'CUSTOMER_NAME' | 'SERVICE' | 'JOB' | 'AMOUNT' | 'APPOINTMENT' | 'PICK_LIST' | null;
+  listScope?: 'today_jobs' | 'open_jobs' | 'outstanding_customers' | null;
+  allowedJobIds?: number[];
+  allowedCustomerIds?: number[];
+  collectedSlots: {
+    customerName?: string;
+    customerId?: number;
+    service?: string;
+    jobId?: number;
+    amount?: number;
+    estimatedCost?: number;
+    appointmentPhrase?: string;
+  };
+  missingSlots: string[];
+  activeCustomerId?: number | null;
+  activeJobId?: number | null;
+  activeDraftId?: string | null;
+  conversationStatus: 'AWAITING_INPUT' | 'READY' | 'CANCELLED' | 'EXPIRED' | 'ANSWERED';
+  createdAt: string;
+  expiresAt: string;
+  signature: string;
+}
+
+export interface VoiceUpdateDraftPayload {
+  draftId: string;
+  action: 'UPDATE_JOB_FIELD' | 'UPDATE_JOB_APPOINTMENT';
+  jobId: number;
+  customerId: number;
+  field: 'estimate' | 'service' | 'phone' | 'appointment' | 'status';
+  existingValue: string;
+  proposedValue: string;
+  recordUpdatedAt: string;
+  expiresAt: string;
+  signature: string;
+  displayExisting: string;
+  displayProposed: string;
 }
 
 export interface JobVoiceDraftPayload {

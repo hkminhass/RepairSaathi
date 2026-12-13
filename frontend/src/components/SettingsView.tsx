@@ -17,13 +17,21 @@ function FieldHint({ text }: { text: string }) {
 
 export function SettingsView({ settings, onUpdated, onDemoReset }: Props) {
   const { t, lang, setLang } = useI18n();
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<{
+    business_name: string;
+    owner_name: string;
+    business_type: string;
+    phone: string;
+    preferred_language: VoiceLanguage;
+    response_language: ResponseLanguage;
+    voice_tts_enabled: boolean;
+  }>({
     business_name: settings.business_name,
     owner_name: settings.owner_name,
     business_type: settings.business_type,
     phone: settings.phone,
-    preferred_language: settings.preferred_language,
-    response_language: settings.response_language,
+    preferred_language: settings.preferred_language === 'mr-IN' ? 'hi-IN' : settings.preferred_language,
+    response_language: settings.response_language === 'mr' ? 'hi' : settings.response_language,
     voice_tts_enabled: settings.voice_tts_enabled,
   });
 
@@ -83,7 +91,6 @@ export function SettingsView({ settings, onUpdated, onDemoReset }: Props) {
           >
             <option value="hinglish">Hinglish</option>
             <option value="hi-IN">हिन्दी</option>
-            <option value="mr-IN">मराठी</option>
             <option value="en-IN">English</option>
           </select>
           <FieldHint text={t('settings.spokenLanguageHint')} />
@@ -98,7 +105,6 @@ export function SettingsView({ settings, onUpdated, onDemoReset }: Props) {
           >
             <option value="hinglish">Hinglish</option>
             <option value="hi">हिन्दी</option>
-            <option value="mr">मराठी</option>
             <option value="en">English</option>
           </select>
           <FieldHint text={t('settings.responseLanguageHint')} />

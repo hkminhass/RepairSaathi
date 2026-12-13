@@ -97,7 +97,7 @@ test('customer name + job fields — flexible word order (CREATE_JOB)', () => {
       customerName: 'Pinky',
       serviceMatch: /Airtel TV Repair/i,
       cost: 1000,
-      appointmentHour: '2026-12-02T15:00:00+05:30',
+      appointmentHour: '2027-12-02T15:00:00+05:30',
     },
   );
 

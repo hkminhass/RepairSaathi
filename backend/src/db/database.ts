@@ -104,6 +104,18 @@ export function initSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_jobs_customer_id ON jobs(customer_id);
     CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
     CREATE INDEX IF NOT EXISTS idx_jobs_appointment ON jobs(appointment_at);
+    CREATE TABLE IF NOT EXISTS voice_update_drafts (
+      draft_id TEXT PRIMARY KEY,
+      idempotency_key TEXT UNIQUE,
+      job_id INTEGER NOT NULL,
+      customer_id INTEGER NOT NULL,
+      field TEXT NOT NULL,
+      existing_value TEXT NOT NULL,
+      proposed_value TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('confirmed', 'cancelled')),
+      created_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_payments_customer_id ON payments(customer_id);
     CREATE INDEX IF NOT EXISTS idx_payments_job_id ON payments(job_id);
   `);
@@ -146,6 +158,7 @@ export function seedIfEmpty(db: DatabaseSync): void {
 
 export function resetAndSeedSampleData(db: DatabaseSync): void {
   db.exec(`
+    DELETE FROM voice_update_drafts;
     DELETE FROM activity_logs;
     DELETE FROM payments;
     DELETE FROM jobs;

@@ -1,4 +1,5 @@
 import { getDb, resetAndSeedSampleData } from '../db/database.js';
+import { getIstDateStrFromOffset } from './voiceDateTime.js';
 import type {
   ActivityLog,
   BusinessSettings,
@@ -18,9 +19,7 @@ export function nowIstIso(): string {
 }
 
 export function getIstDateStr(dayOffset = 0): string {
-  const ist = new Date(Date.now() + IST_OFFSET_MS);
-  ist.setUTCDate(ist.getUTCDate() + dayOffset);
-  return ist.toISOString().slice(0, 10);
+  return getIstDateStrFromOffset(dayOffset);
 }
 
 export function getIstMonthPrefix(): string {

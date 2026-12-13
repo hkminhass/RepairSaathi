@@ -22,6 +22,28 @@ async function startTestServer() {
   return { server, baseUrl: `http://127.0.0.1:${port}` };
 }
 
+test('multi-turn job draft — missing service then service follow-up', async () => {
+  const step1 = await interpretVoiceCommand(
+    'Ek job add karo Apoorva ke liye Jiska estimate 2000 hai aur tomorrow 4:00 p.m.',
+  );
+  assert.ok(step1.jobDraft);
+  assert.ok(step1.missingFields.includes('service'));
+
+  const step2 = await interpretVoiceCommand('and TV repair service hai', { jobDraft: step1.jobDraft as JobVoiceDraft });
+  assert.match(step2.extracted.service || '', /TV Repair/i);
+  assert.equal(step2.requiresConfirmation, true);
+
+  const step1b = await interpretVoiceCommand(
+    'Ek job add karo Apoorva ke liye Jiska estimate 2000 hai aur tomorrow 4:00 p.m.',
+  );
+  const step3 = await interpretVoiceCommand(
+    'Ek job add karo Apoorva ke liye Jiska estimate 2000 hai aur tomorrow 4:00 p.m. and TV repair service hai',
+    { jobDraft: step1b.jobDraft as JobVoiceDraft },
+  );
+  assert.match(step3.extracted.service || '', /TV Repair/i);
+  assert.equal(step3.requiresConfirmation, true);
+});
+
 test('multi-turn job draft — missing customer then name-only reply', async () => {
   const step1 = await interpretVoiceCommand('TV repair karna hai kal 2 baje. Cost 2000 rupaye.');
   assert.equal(step1.intent, 'CREATE_JOB');
@@ -41,7 +63,7 @@ test('multi-turn job draft — missing customer then name-only reply', async () 
 });
 
 test('multi-turn job draft — missing appointment time', async () => {
-  const step1 = await interpretVoiceCommand('Ram ka TV repair kal dopahar. Estimate 1500.');
+  const step1 = await interpretVoiceCommand('Ram ka TV repair kal. Estimate 1500.');
   assert.equal(step1.intent, 'CREATE_JOB');
   assert.ok(step1.needsClarification || step1.requiresConfirmation);
   const draft = step1.jobDraft as JobVoiceDraft;
@@ -53,10 +75,33 @@ test('multi-turn job draft — missing appointment time', async () => {
 
 test('multi-turn job draft — missing estimate', async () => {
   const step1 = await interpretVoiceCommand('Ram ka TV repair kal 2 baje dopahar.');
+  assert.equal(step1.needsClarification, true);
+  assert.ok(step1.missingFields.includes('estimatedCost'));
   const draft = step1.jobDraft as JobVoiceDraft;
 
   const step2 = await interpretVoiceCommand('2000 rupaye', { jobDraft: draft });
   assert.equal(step2.extracted.estimatedCost, 2000);
+  assert.equal(step2.requiresConfirmation, true);
+});
+
+test('create job asks for appointment and estimate before confirmation', async () => {
+  const step1 = await interpretVoiceCommand('add an AC repair job for Akshay');
+  assert.equal(step1.intent, 'CREATE_JOB');
+  assert.equal(step1.needsClarification, true);
+  assert.equal(step1.requiresConfirmation, false);
+  assert.ok(step1.missingFields.includes('appointmentAt'));
+  assert.ok(step1.clarificationQuestion?.length);
+  assert.ok(step1.jobDraft);
+
+  const step2 = await interpretVoiceCommand('kal dopahar 3 baje', { jobDraft: step1.jobDraft as JobVoiceDraft });
+  assert.equal(step2.needsClarification, true);
+  assert.ok(step2.missingFields.includes('estimatedCost'));
+
+  const step3 = await interpretVoiceCommand('skip', { jobDraft: step2.jobDraft as JobVoiceDraft });
+  assert.equal(step3.requiresConfirmation, true);
+  assert.equal(step3.needsClarification, false);
+  assert.match(step3.extracted.service || '', /AC Repair/i);
+  assert.equal(step3.extracted.customerName, 'Akshay');
 });
 
 test('multi-turn job draft — field corrections', async () => {
@@ -76,7 +121,8 @@ test('multi-turn job draft — confirm saves via API', async () => {
   const step2 = await interpretVoiceCommand('Ram', { jobDraft: step1.jobDraft as JobVoiceDraft });
   assert.equal(step2.requiresConfirmation, true);
   assert.equal(step2.draftCleared, undefined);
-  assert.equal(step2.jobDraft, null);
+  assert.ok(step2.jobDraft);
+  assert.equal(step2.jobDraft?.missingFields.length, 0);
 
   const { server, baseUrl } = await startTestServer();
   try {
@@ -98,10 +144,49 @@ test('multi-turn job draft — confirm saves via API', async () => {
   }
 });
 
+async function jobReadyForReview(): Promise<JobVoiceDraft> {
+  const step1 = await interpretVoiceCommand('TV repair karna hai kal 2 baje dopahar. Cost 2000 rupaye.');
+  const step2 = await interpretVoiceCommand('Ram', { jobDraft: step1.jobDraft as JobVoiceDraft });
+  assert.equal(step2.requiresConfirmation, true);
+  assert.ok(step2.jobDraft);
+  return step2.jobDraft as JobVoiceDraft;
+}
+
+test('job review — natural language name and service corrections', async () => {
+  const draft = await jobReadyForReview();
+
+  const nameFix = await interpretVoiceCommand('No, customer name is Raj', { jobDraft: draft });
+  assert.equal(nameFix.extracted.customerName, 'Raj');
+  assert.equal(nameFix.extracted.service, 'TV Repair');
+  assert.match(nameFix.assistantReply, /Raj|राज/i);
+
+  const multi = await interpretVoiceCommand('Naam Raj hai and service TV repair hai', {
+    jobDraft: nameFix.jobDraft as JobVoiceDraft,
+  });
+  assert.equal(multi.extracted.customerName, 'Raj');
+  assert.match(multi.extracted.service || '', /TV Repair/i);
+});
+
+test('job review — vague correction asks which field', async () => {
+  const draft = await jobReadyForReview();
+  const vague = await interpretVoiceCommand('change that', { jobDraft: draft });
+  assert.equal(vague.needsClarification, true);
+  assert.match(vague.clarificationQuestion || vague.assistantReply, /customer|name|service/i);
+});
+
+test('job review — voice confirm saves corrected values', async () => {
+  const draft = await jobReadyForReview();
+  const fixed = await interpretVoiceCommand('change name to Raj', { jobDraft: draft });
+  assert.equal(fixed.extracted.customerName, 'Raj');
+  const confirmed = await interpretVoiceCommand('haan sahi hai save karo', { jobDraft: fixed.jobDraft as JobVoiceDraft });
+  assert.equal(confirmed.jobReviewConfirm, true);
+});
+
 test('multi-turn job draft — cancel and no leak to new job', async () => {
   const step1 = await interpretVoiceCommand('TV repair kal 2 baje. 2000 rupaye.');
   const cancelled = await interpretVoiceCommand('cancel', { jobDraft: step1.jobDraft as JobVoiceDraft });
   assert.equal(cancelled.draftCleared, true);
+  assert.equal(cancelled.actionCancelled, true);
   assert.equal(cancelled.jobDraft, null);
 
   const fresh = await interpretVoiceCommand('Suresh ka fridge repair add karo estimate 3000');

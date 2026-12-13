@@ -83,6 +83,7 @@ export function normalizeSpeechDateTimeTokens(text: string): string {
     .replace(/\bparson\b/gi, 'parso')
     .replace(/\bperso\b/gi, 'parso')
     .replace(/\bnarso\b/gi, 'parso')
+    .replace(/\b(?:ajj|aajj)\b/gi, 'aaj')
     .replace(/\bkaal\b/gi, 'kal')
     .replace(/\bcal\b/gi, 'kal')
     .replace(/\bguruvar\b/gi, 'guruvar')
@@ -519,7 +520,7 @@ export function parseVoiceClock(lower: string): VoiceClockParse {
     if (calendarAfterDigit.test(tail.replace(/^\d{1,2}/, ''))) continue;
     if (/\bfor\s*$/i.test(windowBefore) && /^\d{1,2}\s+on\b/i.test(tail)) continue;
     const dayPartCue =
-      /\b(dopahar|dupari|afternoon|subah|morning|sakali|sham|evening|raat|night|kal|aaj|parso|tomorrow|today|baje|vajta|december|january|november)\b/;
+      /\b(dopahar|dupari|afternoon|subah|morning|sakali|shaam|sham|evening|raat|night|kal|aaj|parso|tomorrow|today|baje|vajta|december|january|november)\b/;
     if (!meridiem && !hasMinutes && !dayPartCue.test(windowBefore) && !dayPartCue.test(windowAfter)) {
       continue;
     }
@@ -556,7 +557,7 @@ export function parseVoiceClock(lower: string): VoiceClockParse {
     let mer = '';
     if (/subah|sakali|morning/.test(part)) mer = 'am';
     else if (/dopahar|dupari|afternoon/.test(part)) mer = 'pm';
-    else if (/sham|evening|sandhyakali|raat|ratri|night/.test(part)) mer = 'pm';
+    else if (/shaam|sham|evening|sandhyakali|raat|ratri|night/.test(part)) mer = 'pm';
     matches.push({
       hour: Number(m[2]),
       minute: m[3] ? Number(m[3]) : 0,
@@ -576,7 +577,7 @@ export function parseVoiceClock(lower: string): VoiceClockParse {
   const meridiem = chosen.meridiem;
   const isMorning = /\b(subah|morning|sakali)\b/.test(text);
   const isAfternoon = /\b(dopahar|afternoon|dupari)\b/.test(text);
-  const isEvening = /\b(sham|evening|raat|night|ratri|sandhyakali)\b/.test(text);
+  const isEvening = /\b(shaam|sham|evening|raat|night|ratri|sandhyakali)\b/.test(text);
 
   if (meridiem === 'pm' && hour < 12) hour += 12;
   else if (meridiem === 'am' && hour === 12) hour = 0;
@@ -708,7 +709,7 @@ export function extractAppointmentFromText(normalized: string): {
         appointmentDisplay: formatVoiceAppointmentDisplay(dateStr, 14, 0),
       };
     }
-    if (/\b(sham|evening|raat|night|sandhyakali|ratri)\b/.test(lower)) {
+    if (/\b(shaam|sham|evening|raat|night|sandhyakali|ratri)\b/.test(lower)) {
       const iso = `${dateStr}T17:00:00+05:30`;
       return {
         appointmentAt: iso,

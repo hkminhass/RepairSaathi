@@ -16,7 +16,7 @@ function readStoredLang(): UiLanguage {
   } catch {
     // ignore
   }
-  return 'hi';
+  return 'en';
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {

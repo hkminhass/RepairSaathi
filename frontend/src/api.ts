@@ -6,6 +6,9 @@ import type {
   JobStatus,
   JobVoiceDraft,
   ParsedVoiceCommand,
+  VoiceConversation,
+  VoiceQuickAction,
+  VoiceUpdateDraft,
   Payment,
 } from './types';
 
@@ -104,10 +107,24 @@ export const api = {
   resetDemo: () => request<{ ok: boolean; dashboard: DashboardData }>('/demo/reset', { method: 'POST' }),
 
   // Voice
-  interpretVoice: (transcript: string, jobDraft?: JobVoiceDraft | null) =>
+  interpretVoice: (
+    transcript: string,
+    options?: {
+      jobDraft?: JobVoiceDraft | null;
+      conversation?: VoiceConversation | null;
+      quickAction?: VoiceQuickAction;
+      conversationSelection?: { jobId?: number; customerId?: number };
+    },
+  ) =>
     request<ParsedVoiceCommand>('/voice/interpret', {
       method: 'POST',
-      body: JSON.stringify({ transcript, jobDraft: jobDraft ?? undefined }),
+      body: JSON.stringify({
+        transcript,
+        jobDraft: options?.jobDraft ?? undefined,
+        conversation: options?.conversation ?? undefined,
+        quickAction: options?.quickAction,
+        conversationSelection: options?.conversationSelection,
+      }),
     }),
   confirmVoice: (payload: {
     intent:
@@ -115,13 +132,20 @@ export const api = {
       | 'CREATE_JOB'
       | 'UPDATE_JOB_STATUS'
       | 'UPDATE_JOB_APPOINTMENT'
+      | 'UPDATE_JOB_FIELD'
       | 'RECORD_PAYMENT';
     transcript: string;
     idempotency_key?: string;
     extracted: ParsedVoiceCommand['extracted'];
+    updateDraft?: VoiceUpdateDraft;
   }) =>
     request<{ ok: boolean; message: string; duplicate?: boolean; customer?: Customer; job?: Job; payment?: Payment }>(
       '/voice/confirm',
       { method: 'POST', body: JSON.stringify(payload) }
     ),
+  cancelUpdateDraft: (updateDraft: VoiceUpdateDraft) =>
+    request<{ ok: boolean; message: string }>('/voice/update-draft/cancel', {
+      method: 'POST',
+      body: JSON.stringify({ updateDraft }),
+    }),
 };

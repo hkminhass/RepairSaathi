@@ -63,6 +63,9 @@ export type MessageKey =
   | 'voice.noSpeech'
   | 'voice.typeFallback'
   | 'voice.reviewBeforeSave'
+  | 'voice.currentValue'
+  | 'voice.proposedValue'
+  | 'voice.fieldLabel'
   | 'voice.originalTranscript'
   | 'voice.nlpNormalized'
   | 'voice.nlpHint'
@@ -124,6 +127,26 @@ export type MessageKey =
   | 'voice.demo.payment.cmd'
   | 'voice.demo.balance.cmd'
   | 'voice.demo.pending.cmd'
+  | 'voice.conversation.cancel'
+  | 'voice.conversation.you'
+  | 'voice.conversation.hint'
+  | 'voice.conversation.listening'
+  | 'voice.conversation.placeholder'
+  | 'voice.conversation.tapRow'
+  | 'voice.sendAnswer'
+  | 'voice.chat.speaking'
+  | 'voice.chat.waiting'
+  | 'voice.chat.noCatch'
+  | 'voice.chat.notApproval'
+  | 'voice.chat.retry'
+  | 'voice.chat.you'
+  | 'voice.chat.assistant'
+  | 'voice.chat.messageLabel'
+  | 'voice.chat.autoOn'
+  | 'voice.chat.autoOff'
+  | 'voice.chat.heard'
+  | 'voice.chat.confirmHint'
+  | 'voice.chat.jobReviewHint'
   | 'customers.search'
   | 'customers.add'
   | 'customers.noMatch'
@@ -274,7 +297,7 @@ const enBase: Record<MessageKey, string> = {
   'settings.resetHint': 'Restores sample customers and jobs for a clean demo.',
   'voice.tapToSpeak': 'Tap microphone to speak',
   'voice.listening': 'Listening…',
-  'voice.listeningPauseHint': 'Pause when you need — mic turns off. Tap the mic again to add more, then press Go.',
+  'voice.listeningPauseHint': 'Still listening — short pauses are fine. Your full message is sent after you stop speaking. Tap stop to edit before send.',
   'voice.processing': 'Understanding...',
   'voice.transcriptLabel': 'What you said (you can edit)',
   'voice.understand': 'Go',
@@ -286,6 +309,9 @@ const enBase: Record<MessageKey, string> = {
   'voice.noSpeech': 'Please speak or type something first.',
   'voice.typeFallback': 'Type or tap an example below',
   'voice.reviewBeforeSave': 'Check before saving',
+  'voice.currentValue': 'Current',
+  'voice.proposedValue': 'Proposed',
+  'voice.fieldLabel': 'Field',
   'voice.originalTranscript': 'Original speech',
   'voice.nlpNormalized': 'How we interpreted it (you can edit above)',
   'voice.nlpHint': 'Fix the text box if speech recognition was wrong; fields below are from intent parsing.',
@@ -340,11 +366,32 @@ const enBase: Record<MessageKey, string> = {
   'voice.recentHistory': 'Recent voice chats',
   'voice.noPhone': 'No phone',
   'voice.dueSuffix': 'due',
-  'voice.demo.addJob': 'Add AC job',
+  'voice.demo.addJob': 'Add a job',
   'voice.demo.complete': 'Mark complete',
-  'voice.demo.payment': 'Record ₹500',
+  'voice.demo.payment': 'Record payment',
   'voice.demo.balance': 'Check balance',
   'voice.demo.pending': 'Who owes money?',
+  'voice.conversation.cancel': 'Cancel',
+  'voice.conversation.you': 'You',
+  'voice.conversation.hint': 'After a question, the microphone turns on when RepairSaathi finishes speaking. You can also type and press Enter.',
+  'voice.conversation.listening': 'Listening… your answer is sent when you finish speaking.',
+  'voice.conversation.placeholder': 'Type the answer',
+  'voice.conversation.tapRow': 'Tap a row or say the customer name',
+  'voice.sendAnswer': 'Send',
+  'voice.chat.speaking': 'RepairSaathi is speaking…',
+  'voice.chat.waiting': 'Your turn — speak or type the answer',
+  'voice.chat.noCatch': "I didn't catch that. Please try again, or type your answer.",
+  'voice.chat.notApproval': 'That was not a clear yes or no. Use Confirm or Cancel. Nothing was saved.',
+  'voice.chat.retry': 'Listen again',
+  'voice.chat.you': 'You',
+  'voice.chat.assistant': 'RepairSaathi',
+  'voice.chat.messageLabel': 'Message (you can edit)',
+  'voice.chat.autoOn': 'Auto-listen on',
+  'voice.chat.autoOff': 'Auto-listen off',
+  'voice.chat.heard': 'Heard',
+  'voice.chat.confirmHint': 'Tap the mic and say “yes confirm” or “no cancel”, or use the buttons. Nothing is saved until you confirm.',
+  'voice.chat.jobReviewHint':
+    'Review the fields below. Say what to change (name, service, phone, appointment, estimate) or say “save” when ready. Manual edits also work.',
   'voice.demo.addJob.cmd':
     'Add an AC repair job for Rahul. Tomorrow morning 11 AM appointment. Estimate 1500 rupees.',
   'voice.demo.complete.cmd': 'Rahul work is complete.',
@@ -497,7 +544,7 @@ const hiBase = buildMessages(
     'settings.resetHint': 'डेमो के लिए नमूना ग्राहक और काम वापस आ जाते हैं।',
     'voice.tapToSpeak': 'बोलने के लिए माइक दबाएँ',
     'voice.listening': 'सुन रहा हूँ…',
-    'voice.listeningPauseHint': 'जरूरत हो तो रुकें — माइक बंद हो जाएगा। और बोलने के लिए फिर माइक दबाएँ, फिर भेजें।',
+    'voice.listeningPauseHint': 'सुन रहा हूँ… बोलना खत्म होते ही भेज दिया जाएगा। बदलना हो तो रोकें, फिर लिखकर भेजें।',
     'voice.processing': 'समझ रहा हूँ...',
     'voice.transcriptLabel': 'आपने क्या कहा (बदल सकते हैं)',
     'voice.understand': 'भेजें',
@@ -509,6 +556,9 @@ const hiBase = buildMessages(
     'voice.noSpeech': 'पहले कुछ बोलें या लिखें।',
     'voice.typeFallback': 'नीचे लिखें या उदाहरण टैप करें',
     'voice.reviewBeforeSave': 'सेव से पहले देख लें',
+    'voice.currentValue': 'अभी',
+    'voice.proposedValue': 'नया',
+    'voice.fieldLabel': 'फ़ील्ड',
     'voice.originalTranscript': 'मूल बातचीत',
     'voice.nlpNormalized': 'हमने ऐसे समझा (ऊपर सुधार सकते हैं)',
     'voice.nlpHint': 'अगर बोली गलत लिखी गई हो तो ऊपर बदलें; नीचे के फ़ील्ड इरादे (NLP) से हैं।',
@@ -562,11 +612,32 @@ const hiBase = buildMessages(
     'voice.recentHistory': 'हाल की बातचीत',
     'voice.noPhone': 'फ़ोन नहीं',
     'voice.dueSuffix': 'बाकी',
-    'voice.demo.addJob': 'AC का काम जोड़ें',
-    'voice.demo.complete': 'काम पूरा करें',
-    'voice.demo.payment': '₹500 का भुगतान दर्ज करें',
-    'voice.demo.balance': 'बकाया देखें',
+    'voice.demo.addJob': 'जॉब जोड़ें',
+    'voice.demo.complete': 'पूरा मार्क करें',
+    'voice.demo.payment': 'पेमेंट दर्ज करें',
+    'voice.demo.balance': 'बैलेंस देखें',
     'voice.demo.pending': 'किसका पैसा बाकी है?',
+    'voice.conversation.cancel': 'रद्द करें',
+    'voice.conversation.you': 'आप',
+    'voice.conversation.hint': 'सवाल के बाद, बोलना खत्म होते ही माइक अपने आप खुलेगा। लिखकर Enter भी कर सकते हैं।',
+    'voice.conversation.listening': 'सुन रहा है… जवाब बोलना खत्म होते ही भेज दिया जाएगा।',
+    'voice.conversation.placeholder': 'जवाब लिखें',
+    'voice.conversation.tapRow': 'पंक्ति छुएं या ग्राहक का नाम बोलें',
+    'voice.sendAnswer': 'भेजें',
+    'voice.chat.speaking': 'रिपेयरसाथी बोल रहा है…',
+    'voice.chat.waiting': 'अब आपकी बारी — बोलें या जवाब लिखें',
+    'voice.chat.noCatch': 'आवाज़ साफ नहीं सुनाई दी। फिर बोलें, या जवाब लिखें।',
+    'voice.chat.notApproval': 'यह साफ हाँ या ना नहीं था। कन्फर्म या रद्द दबाएँ। कुछ सेव नहीं हुआ।',
+    'voice.chat.retry': 'फिर सुनें',
+    'voice.chat.you': 'आप',
+    'voice.chat.assistant': 'रिपेयरसाथी',
+    'voice.chat.messageLabel': 'संदेश (बदल सकते हैं)',
+    'voice.chat.autoOn': 'खुद सुनना चालू',
+    'voice.chat.autoOff': 'खुद सुनना बंद',
+    'voice.chat.heard': 'सुना',
+    'voice.chat.confirmHint': 'माइक दबाकर “हाँ कन्फर्म” या “रद्द” बोलें, या बटन दबाएँ। पुष्टि से पहले कुछ सेव नहीं होगा।',
+    'voice.chat.jobReviewHint':
+      'नीचे विवरण देखें। बदलने के लिए बोलें (नाम, सर्विस, फोन, अपॉइंटमेंट, एस्टिमेट) या तैयार हो तो “सेव” बोलें। हाथ से भी बदल सकते हैं।',
     'voice.demo.addJob.cmd':
       'राहुल का एसी रिपेयर जॉब ऐड करो। कल सुबह 11 बजे अपॉइंटमेंट है। एस्टिमेट 1500 रुपये है।',
     'voice.demo.complete.cmd': 'Rahul ka kaam complete ho gaya.',
@@ -721,7 +792,7 @@ const mrBase = buildMessages(
     'settings.resetHint': 'डेमोसाठी नमुना ग्राहक आणि काम परत येतात.',
     'voice.tapToSpeak': 'बोलण्यासाठी माइक दाबा',
     'voice.listening': 'ऐकत आहे…',
-    'voice.listeningPauseHint': 'गरज असेल तर थांबा — माइक बंद होईल. पुन्हा बोलण्यासाठी माइक पुन्हा दाबा, मग पाठवा.',
+    'voice.listeningPauseHint': 'ऐकत आहे… बोलणे संपताच पाठवले जाईल. बदलण्यासाठी थांबवा, मग लिहून पाठवा.',
     'voice.processing': 'समजून घेत आहे...',
     'voice.transcriptLabel': 'तुम्ही काय म्हणाल (बदलू शकता)',
     'voice.understand': 'पाठवा',
@@ -733,6 +804,9 @@ const mrBase = buildMessages(
     'voice.noSpeech': 'आधी काहीतरी बोला किंवा लिहा.',
     'voice.typeFallback': 'खाली लिहा किंवा उदाहरण टॅप करा',
     'voice.reviewBeforeSave': 'जतन करण्यापूर्वी तपासा',
+    'voice.currentValue': 'आता',
+    'voice.proposedValue': 'नवे',
+    'voice.fieldLabel': 'फील्ड',
     'voice.originalTranscript': 'मूळ बोलणे',
     'voice.nlpNormalized': 'आम्ही असे समजले (वरून दुरुस्त करा)',
     'voice.nlpHint': 'बोलणे चुकीचे लिहिले असेल तर वर बदला; खालील फील्ड हेतू (NLP) वरून आहेत.',
@@ -786,11 +860,32 @@ const mrBase = buildMessages(
     'voice.recentHistory': 'अलीकडील संवाद',
     'voice.noPhone': 'फोन नाही',
     'voice.dueSuffix': 'बाकी',
-    'voice.demo.addJob': 'AC चे काम जोडा',
-    'voice.demo.complete': 'काम पूर्ण करा',
-    'voice.demo.payment': '₹500 पेमेंट नोंदवा',
-    'voice.demo.balance': 'बाकी रक्कम तपासा',
+    'voice.demo.addJob': 'जॉब जोडा',
+    'voice.demo.complete': 'पूर्ण मार्क करा',
+    'voice.demo.payment': 'पेमेंट नोंदवा',
+    'voice.demo.balance': 'शिल्लक पहा',
     'voice.demo.pending': 'कोणाचे पैसे बाकी आहेत?',
+    'voice.conversation.cancel': 'रद्द करा',
+    'voice.conversation.you': 'तुम्ही',
+    'voice.conversation.hint': 'प्रश्नांनंतर, बोलणे संपल्यावर माइक आपोआप सुरू होईल. लिहून Enter ही दाबू शकता.',
+    'voice.conversation.listening': 'ऐकत आहे… उत्तर संपताच पाठवले जाईल.',
+    'voice.conversation.placeholder': 'उत्तर लिहा',
+    'voice.conversation.tapRow': 'ओळ टॅप करा किंवा ग्राहकाचे नाव सांगा',
+    'voice.sendAnswer': 'पाठवा',
+    'voice.chat.speaking': 'रिपेअरसाथी बोलत आहे…',
+    'voice.chat.waiting': 'आता तुमची पाळी — बोला किंवा उत्तर लिहा',
+    'voice.chat.noCatch': 'आवाज स्पष्ट ऐकू आला नाही. पुन्हा बोला, किंवा उत्तर लिहा.',
+    'voice.chat.notApproval': 'हे स्पष्ट होय किंवा नाही नव्हते. कन्फर्म किंवा रद्द दाबा. काहीही जतन झाले नाही.',
+    'voice.chat.retry': 'पुन्हा ऐका',
+    'voice.chat.you': 'तुम्ही',
+    'voice.chat.assistant': 'रिपेअरसाथी',
+    'voice.chat.messageLabel': 'संदेश (बदलू शकता)',
+    'voice.chat.autoOn': 'आपोआप ऐकणे सुरू',
+    'voice.chat.autoOff': 'आपोआप ऐकणे बंद',
+    'voice.chat.heard': 'ऐकले',
+    'voice.chat.confirmHint': 'माइक दाबून “होय कन्फर्म” किंवा “रद्द” म्हणा, किंवा बटण वापरा. पुष्टीशिवाय काहीही जतन होणार नाही.',
+    'voice.chat.jobReviewHint':
+      'खाली तपशील पहा. बदलण्यासाठी बोला (नाव, सेवा, फोन, भेट, अंदाज) किंवा “सेव्ह” म्हणा. स्वहस्तानेही बदलता येईल.',
     'voice.demo.addJob.cmd':
       'राहुलसाठी AC रिपेअरचे काम जोडा. उद्या सकाळी 11 वाजता. अंदाज 1500 रुपये.',
     'voice.demo.complete.cmd': 'राहुलचं काम पूर्ण झालं.',

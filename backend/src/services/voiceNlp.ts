@@ -5,6 +5,7 @@ import {
   getCustomerDetail,
   getDashboardSummary,
   getIstDateStr,
+  getJobById,
   getSettings,
   listCustomers,
   listJobs,
@@ -16,8 +17,24 @@ import type {
   VoiceIntent,
 } from '../types.js';
 import type { JobVoiceDraft } from './voiceJobDraft.js';
+import { issueUpdateDraft } from './voiceUpdateDraft.js';
 import {
+  applyConversationListSelection,
+  beginVoiceQuickAction,
+  normalizeVoiceConversation,
+  continueVoiceConversation,
+  conversationAskCommand,
+  conversationTerminalCommand,
+  syncVoiceConversation,
+  type ConversationExtractors,
+  type ConversationStep,
+  type VoiceConversation,
+  type VoiceQuickAction,
+} from './voiceConversation.js';
+import {
+  isDraftCancelUtterance,
   buildJobDraftFromParse,
+  finalizeJobDraft,
   shouldClearDraftForNewCommand,
   tryContinueJobDraft,
   type JobDraftNlpExtractors,
@@ -30,7 +47,15 @@ import {
   setVoiceNlpTestNow,
   type AppointmentIssue,
 } from './voiceDateTime.js';
-import { isAppointmentRescheduleRequest, tryInterpretAppointmentReschedule } from './voiceAppointmentReschedule.js';
+import {
+  isAppointmentRescheduleRequest,
+  isExistingJobUpdateRequest,
+  isExplicitJobCreate,
+  matchOpenJobs,
+  tryInterpretAppointmentReschedule,
+  tryInterpretExistingJobUpdate,
+} from './voiceAppointmentReschedule.js';
+import { isJobPronounReference, isWorkShiftStatement, readVoiceAction } from './voiceActionLexicon.js';
 
 export { parseVoiceClock, setVoiceNlpTestNow };
 
@@ -62,8 +87,12 @@ const DEVANAGARI_PHRASE_MAP: Array<[RegExp, string]> = [
   [/जॉब|काम/g, ' job '],
   [/ऐड|एड|ॲड|जोडो|बनाओ/g, ' add '],
   [/करो|करा|कीजिए|करना है|करायचा आहे/g, ' karo '],
-  [/कर दो|कर दें/g, ' kar do '],
-  [/बदलकर|बदलून/g, ' change '],
+  // "कर दो" must not swallow the "दो" inside "दोपहर" (बदलकर दोपहर).
+  [/कर दो(?!पहर)|कर दें/g, ' kar do '],
+  [/बदलकर|बदलून|बदला|बदल दो|बदलना/g, ' badal '],
+  [/पुढे/g, ' pudhe '],
+  [/मागे/g, ' mage '],
+  [/द्या/g, ' dya '],
   [/गुरुवारी|गुरूवारी/g, ' guruvaari '],
   [/शुक्रवारी/g, ' shukravaari '],
   [/गुरुवार|गुरूवार/g, ' guruvar '],
@@ -73,6 +102,10 @@ const DEVANAGARI_PHRASE_MAP: Array<[RegExp, string]> = [
   [/बुधवार/g, ' budhvar '],
   [/शनिवार/g, ' shanivar '],
   [/रविवार/g, ' ravivar '],
+  [/के\s+लिए/g, ' ke liye '],
+  [/के\s+नाम\s+से/g, ' ke naam se '],
+  [/यांच्यासाठी|साठी/g, ' sathi '],
+  [/तयार/g, ' tayar '],
   [/समय|वेळ/g, ' time '],
   [/अपॉइंटमेंट|अपॉइंटमेन्ट|मुलाकात/g, ' appointment '],
   [/एस्टिमेट|एस्टीमेट|अंदाजे|अंदाज|अनुमान|खर्च/g, ' estimate '],
@@ -449,7 +482,7 @@ export function extractService(normalized: string): string | undefined {
 }
 
 const STOPWORDS = new Set([
-  'aaj', 'kal', 'kaal', 'cal', 'parso', 'parson', 'perso', 'naya', 'new', 'add', 'create', 'job', 'kaam', 'customer',
+  'aaj', 'ajj', 'aajj', 'kal', 'kaal', 'cal', 'parso', 'parson', 'perso', 'naya', 'new', 'add', 'create', 'job', 'kaam', 'customer',
   'kitne', 'kitna', 'kitni', 'kiska', 'payment', 'paisa', 'paise', 'rupaye', 'abhi',
   'baaki', 'pending', 'today', 'tomorrow', 'upcoming', 'dashboard', 'summary', 'is',
   'mahine', 'show', 'dikhao', 'batao', 'please', 'karo', 'kardo', 'hai', 'hain',
@@ -463,12 +496,17 @@ const NOT_A_PERSON_NAME = new Set([
   'microwave', 'geyser', 'inverter', 'plumbing', 'electrical', 'wiring', 'purifier', 'ro', 'fan',
   'cooler', 'bike', 'scooter', 'car', 'vehicle', 'repair', 'repairs', 'service', 'services',
   'servicing', 'installation', 'check', 'called', 'call', 'cost', 'estimate', 'estimated', 'bill',
-  'the', 'and', 'aur', 'ya', 'for', 'at', 'with', 'from', 'to', 'of', 'ghar', 'home', 'house', 'dopahar', 'dupari',
+  'the', 'an', 'and', 'aur', 'ya', 'for', 'at', 'with', 'from', 'to', 'of', 'ghar', 'home', 'house', 'dopahar', 'dupari',
   'subah', 'shaam', 'morning', 'afternoon', 'evening', 'night', 'raat', 'rs', 'inr', 'rupees',
   'rupee', 'hazaar', 'hazar', 'thousand', 'hundred', 'two', 'three', 'four', 'five', 'book',
   'schedule', 'karna', 'appointment', 'complete', 'completed', 'progress', 'cancel', 'scheduled',
   'amount', 'price', 'rate', 'type', 'work', 'works', 'time', 'baje', 'vajta', 'am', 'pm',
-  'ko', 'liye', 'ke', 'ka', 'ki', 'udya', 'udhya', 'tomorrow',
+  'ko', 'liye', 'ke', 'ka', 'ki', 'k', 'udya', 'udhya', 'tomorrow',
+  'sathi', 'satthi', 'naam', 'naav', 'name', 'tayar', 'tayaar', 'banao', 'bnao',
+  'badal', 'badlo', 'badla', 'badalna', 'badl', 'badlun', 'pudhe', 'mage', 'maage', 'pehle', 'peeche', 'aage',
+  'do', 'dena', 'dya', 'karo', 'kardo',
+  'uska', 'uski', 'uske', 'iska', 'iski', 'iske', 'unki', 'unke', 'usi', 'wahi', 'woh', 'wo', 'that', 'this',
+  'his', 'her', 'phone', 'mobile', 'whatsapp', 'number',
   'main', 'mai', 'mein', 'mujhe', 'hum', 'hun', 'hoon', 'hu',
 ]);
 
@@ -521,12 +559,21 @@ function addUniqueCandidate(bucket: string[], raw?: string) {
   }
 }
 
-const EXPLICIT_CUSTOMER_NAME_END =
-  /\s*(?:$|\.|,|;|the\s+estimate|estimate|rs|₹|rupaye|rupees|and\b|with\b)/i;
+/** Stop greedy name captures before another field label or clause boundary. */
+const FIELD_VALUE_BOUNDARY =
+  /\s*(?:$|[,;.]|\s+(?:and|aur)\s+|\b(?:appointment|appt|service|kaam|phone|mobile|number|estimate|cost|today|tomorrow|kal|aaj|subah|shaam|dopahar|baje|am|pm)\b|the\s+estimate|rs|₹|rupaye|rupees|with\b)/i;
+
+const EXPLICIT_CUSTOMER_NAME_END = FIELD_VALUE_BOUNDARY;
+
+export function sliceBeforeNextFieldCue(raw: string): string {
+  const trimmed = raw.trim().replace(/[.,!?]+$/g, '');
+  const m = trimmed.match(FIELD_VALUE_BOUNDARY);
+  if (!m || m.index === undefined || m.index === 0) return trimTrailingGrammarFromNameCapture(trimmed);
+  return trimTrailingGrammarFromNameCapture(trimmed.slice(0, m.index).trim());
+}
 
 function trimExplicitCustomerNameCapture(raw: string): string {
-  const cut = raw.split(EXPLICIT_CUSTOMER_NAME_END)[0]?.trim() ?? raw.trim();
-  return trimTrailingGrammarFromNameCapture(cut);
+  return sliceBeforeNextFieldCue(raw);
 }
 
 /** Phrases like "customer name is Pinky", "customer ka naam hai Pinky", "naav aahe Pinky". */
@@ -539,6 +586,8 @@ function collectExplicitCustomerNameFromLabels(normalized: string): string[] {
     /\b(?:name|naam|naav)\s+(?:hai|he|aahe|ahe|is)\s+([A-Za-z][A-Za-z\s.'-]{0,48})/gi,
     /\b(?:name|naam|naav)\s+([A-Za-z][A-Za-z\s.'-]{0,48})\s+(?:hai|he|aahe|ahe)\b/gi,
     /\b(?:customer|client|grahak|graahak|grahak)\s+(?:name|naam|naav)\s+([A-Za-z][A-Za-z\s.'-]{0,48})\b/gi,
+    /\b(?:customer|client|grahak|graahak|grahak)\s+([A-Za-z][A-Za-z'-]{1,23})\s+(?:hai|he|is)\b/gi,
+    /\b(?:the\s+)?name\s+is\s+([A-Za-z][A-Za-z'-]{1,23})\b/gi,
   ];
   for (const pattern of patterns) {
     for (const m of normalized.matchAll(pattern)) {
@@ -577,6 +626,10 @@ function collectCustomerNameCandidates(normalized: string): string[] {
 
   const possessivePatterns = [
     /\b([A-Za-z][A-Za-z'-]{1,23})\s+ke\s+liye\b/gi,
+    /\b([A-Za-z][A-Za-z'-]{1,23})\s+k\s+liye\b/gi,
+    /\b([A-Za-z][A-Za-z'-]{1,23}(?:\s+[A-Za-z][A-Za-z'-]{1,23})?)\s+sathi\b/gi,
+    /\b([A-Za-z][A-Za-z'-]{1,23})'s\s+(?:ac|fridge|washing|machine|tv|plumbing|geyser|electrical|fan|job|repair|service)\b/gi,
+    /\b([A-Za-z][A-Za-z'-]{1,23}(?:\s+[A-Za-z][A-Za-z'-]{1,23})?)\s+(?:ke|ka)\s+naam\s+se\b/gi,
     /\b([A-Za-z]{2,24})\s+(?:ka|ki|ke|'s)\b/gi,
     /\b([A-Za-z]{2,24}\s+[A-Za-z]{2,24})\s+(?:ka|ki|ke|'s)\b/gi,
     /\b([A-Za-z]{2,24})\s+ke\s+ghar\b/gi,
@@ -597,7 +650,8 @@ function collectCustomerNameCandidates(normalized: string): string[] {
     /\b(?:task|tasks|job|jobs)\s+for\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\b/gi,
     /\bfor\s+([A-Za-z]{2,24})\s+to\b/gi,
     /\b(?:job|repair|service)\s+for\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\b/gi,
-    /\bfor\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\s+(?:tomorrow|today|kal|kaal|cal|aaj|parso|parson|perso)\b/gi,
+    /\bfor\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\s+(?:tomorrow|today|kal|kaal|cal|aaj|ajj|aajj|parso|parson|perso)\b/gi,
+    /\bfor\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\b/gi,
     /\b([A-Za-z]{2,24})\s+called\s+for\b/gi,
     /\b(?:customer|client)\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\b/gi,
     /\badd\s+(?!karo\b|karda\b|karna\b|create\b|naya\b|new\b|job\b|kaam\b)([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)\b/gi,
@@ -684,7 +738,26 @@ export function extractCustomerName(normalized: string): CustomerNameExtraction 
   if (uniqueKeys.length > 1) {
     const firstTokens = candidates.map((c) => c.toLowerCase().split(/\s+/)[0]);
     const sameFirst = [...new Set(firstTokens)].length === 1;
-    if (sameFirst) {
+    const known = listCustomers();
+    const fullNames = [
+      ...new Set(
+        candidates
+          .filter((c) => known.some((person) => person.name.toLowerCase() === c.toLowerCase() && c.includes(' ')))
+          .map((c) => c.toLowerCase()),
+      ),
+    ];
+    const spokenFull = fullNames.filter((name) => normalized.toLowerCase().includes(name));
+    if (spokenFull.length === 1) {
+      finalCandidates = [candidates.find((c) => c.toLowerCase() === spokenFull[0])!];
+    } else if (fullNames.length > 1) {
+      const people = known.filter((person) => fullNames.includes(person.name.toLowerCase()));
+      return {
+        name: undefined,
+        candidates,
+        ambiguous: true,
+        dbAmbiguous: people.map((person) => ({ id: person.id, name: person.name, phone: person.phone })),
+      };
+    } else if (sameFirst) {
       finalCandidates = [
         candidates.slice().sort((a, b) => b.length - a.length)[0],
       ];
@@ -753,27 +826,6 @@ function extractJobStatus(normalized: string): JobStatus | undefined {
   return undefined;
 }
 
-function pickJobForStatusUpdate(jobs: ReturnType<typeof listJobs>, nextStatus: JobStatus) {
-  const active = jobs.filter((j) => j.status !== 'Cancelled' && j.status !== 'Completed');
-  const today = getIstDateStr(0);
-  if (nextStatus === 'In Progress') {
-    const todayScheduled = active.filter(
-      (j) => j.status === 'Scheduled' && j.appointment_at && j.appointment_at.startsWith(today),
-    );
-    if (todayScheduled.length > 0) return todayScheduled[0];
-    return (
-      active.find((j) => j.status === 'Scheduled') ||
-      active.find((j) => j.status === 'New') ||
-      active.find((j) => j.status === 'In Progress') ||
-      active[0]
-    );
-  }
-  if (nextStatus === 'Completed') {
-    return active.find((j) => j.status === 'In Progress') || active.find((j) => j.status === 'Scheduled') || active[0];
-  }
-  return active[0];
-}
-
 function localizeReply(
   lang: ResponseLanguage,
   messages: { hinglish: string; hi: string; mr: string; en: string }
@@ -784,7 +836,16 @@ function localizeReply(
 function buildPendingPaymentsAnswer(lang: ResponseLanguage, customerName?: string) {
   const summary = getDashboardSummary();
   if (customerName) {
-    const matches = findCustomersByName(customerName);
+    const matches = findCustomersByNameForVoice(customerName);
+    if (matches.length > 1) {
+      const msg = localizeReply(lang, {
+        hinglish: `"${customerName}" se kai customers match huye. Pura naam batayein.`,
+        hi: `"${customerName}" से कई ग्राहक मिले। पूरा नाम बताएं।`,
+        mr: `"${customerName}" शी काही ग्राहक जुळले. पूर्ण नाव सांगा.`,
+        en: `More than one customer matches "${customerName}". Please say the full name.`,
+      });
+      return { answer: msg, data: { ambiguous: true, customers: matches.map((c) => ({ id: c.id, name: c.name, phone: c.phone })) } };
+    }
     if (matches.length === 0) {
       const msg = localizeReply(lang, {
         hinglish: `"${customerName}" naam ka koi customer database mein nahi mila.`,
@@ -955,7 +1016,12 @@ function scoreCreateJobExtraction(input: {
   return Math.max(0.2, Math.min(0.98, s));
 }
 
-export function interpretDeterministically(transcript: string): ParsedVoiceCommand {
+export type VoiceInterpretContext = { activeJobId?: number };
+
+export function interpretDeterministically(
+  transcript: string,
+  context?: VoiceInterpretContext,
+): ParsedVoiceCommand {
   const settings = getSettings();
   const lang = settings.response_language;
   const normalized = applyCorrections(normalizeMultilingualText(transcript));
@@ -1016,6 +1082,24 @@ export function interpretDeterministically(transcript: string): ParsedVoiceComma
   ) {
     const pendingTarget = aggregatePendingQuery ? undefined : customerName;
     const qa = buildPendingPaymentsAnswer(lang, pendingTarget);
+    const ambiguous = (qa.data as { ambiguous?: boolean; customers?: Array<{ id: number; name: string; phone: string }> }).ambiguous;
+    if (ambiguous) {
+      const customers = (qa.data as { customers: Array<{ id: number; name: string; phone: string }> }).customers;
+      return {
+        intent: 'CHECK_PENDING_PAYMENTS',
+        confidence: 0.7,
+        source: 'deterministic',
+        transcript,
+        normalizedTranscript: normalized,
+        requiresConfirmation: false,
+        needsClarification: true,
+        missingFields: ['customerId'],
+        ambiguousCustomers: customers,
+        clarificationQuestion: qa.answer,
+        extracted: { customerName, querySubject: 'payments' },
+        assistantReply: qa.answer,
+      };
+    }
     return {
       intent: 'CHECK_PENDING_PAYMENTS',
       confidence: 0.94,
@@ -1049,22 +1133,63 @@ export function interpretDeterministically(transcript: string): ParsedVoiceComma
     };
   }
 
-  if (
-    isAppointmentRescheduleRequest(lower) &&
-    !/\b(add|naya|new|book|create)\s+(?:job|kaam|customer)\b/i.test(lower) &&
-    !/\b(?:book|schedule)\b.*\bappointment\b/i.test(lower) &&
-    !/\bappointment\b.*\b(?:book|schedule)\b/i.test(lower) &&
-    !(service && /\b(estimate|repair job|kaam add)\b/i.test(lower) && !/\b(change|badal|shift|reschedule|kar\s*do)\b/i.test(lower))
-  ) {
-    const rescheduleParse = tryInterpretAppointmentReschedule({
+  const actionEarly = readVoiceAction(lower);
+  if (actionEarly.bareUpdate) {
+    return {
+      intent: 'UPDATE_JOB_APPOINTMENT',
+      confidence: 0.4,
+      source: 'deterministic',
+      transcript,
+      normalizedTranscript: normalized,
+      requiresConfirmation: false,
+      needsClarification: true,
+      missingFields: ['intent'],
+      clarificationQuestion: localizeReply(lang, {
+        hinglish: 'Kya badalna hai — time, estimate, service, ya status? Customer ka naam bhi batayein.',
+        hi: 'क्या बदलना है — समय, अनुमान, सर्विस, या स्टेटस?',
+        mr: 'काय बदलायचे — वेळ, अंदाज, सर्व्हिस की स्टेटस?',
+        en: 'What should be changed — time, estimate, service, or status? Please also name the customer.',
+      }),
+      extracted: {},
+      assistantReply: 'Bare update word — ask what to change.',
+    };
+  }
+
+  if (!isExplicitJobCreate(lower) && isExistingJobUpdateRequest(lower)) {
+    const legacyReschedule =
+      isAppointmentRescheduleRequest(lower) &&
+      !/\b(add|naya|new|book|create)\s+(?:job|kaam|customer)\b/i.test(lower) &&
+      !/\b(?:book|schedule)\b.*\bappointment\b/i.test(lower) &&
+      !/\bappointment\b.*\b(?:book|schedule)\b/i.test(lower) &&
+      !(service && /\b(estimate|repair job|kaam add)\b/i.test(lower) && !/\b(change|badal|shift|reschedule|kar\s*do)\b/i.test(lower));
+    if (legacyReschedule) {
+      const rescheduleParse = tryInterpretAppointmentReschedule({
+        transcript,
+        normalized,
+        lower,
+        lang,
+        customerName,
+        serviceHint: service,
+      });
+      if (rescheduleParse) return rescheduleParse;
+    }
+    const actionReading = readVoiceAction(lower);
+    const proposedService = actionReading.serviceSwapTail
+      ? extractService(actionReading.serviceSwapTail) || extractService(`${actionReading.serviceSwapTail} repair`)
+      : undefined;
+    const serviceHint =
+      proposedService && service && service.toLowerCase() === proposedService.toLowerCase() ? undefined : service;
+    return tryInterpretExistingJobUpdate({
       transcript,
       normalized,
       lower,
       lang,
       customerName,
-      serviceHint: service,
+      serviceHint,
+      estimatedCost,
+      activeJobId: context?.activeJobId,
+      proposedService,
     });
-    if (rescheduleParse) return rescheduleParse;
   }
 
   // 3. Query: Customer appointment or history
@@ -1259,6 +1384,36 @@ export function interpretDeterministically(transcript: string): ParsedVoiceComma
   const statusCustomerName = customerName || onSiteCustomer;
 
   if (isJobStatusUpdateUtterance(lower, detectedStatus)) {
+    if (!statusCustomerName && isJobPronounReference(lower) && context?.activeJobId) {
+      const active = getJobById(context.activeJobId);
+      if (active && active.status !== 'Cancelled' && active.status !== 'Completed') {
+        return {
+          intent: 'UPDATE_JOB_STATUS',
+          confidence: 0.9,
+          source: 'deterministic',
+          transcript,
+          normalizedTranscript: normalized,
+          requiresConfirmation: true,
+          needsClarification: false,
+          missingFields: [],
+          extracted: {
+            customerId: active.customer_id,
+            customerName: active.customer_name,
+            jobId: active.id,
+            service: active.service_type,
+            jobStatus: detectedStatus,
+            updateField: 'status',
+          },
+          assistantReply: localizeReply(lang, {
+            hinglish: `${active.customer_name} ka "${active.service_type}" job status "${detectedStatus}" update karein?`,
+            hi: `${active.customer_name} का "${active.service_type}" जॉब स्टेटस "${detectedStatus}" करें?`,
+            mr: `${active.customer_name} यांचे "${active.service_type}" काम "${detectedStatus}" करायचे का?`,
+            en: `Confirm updating ${active.customer_name}'s "${active.service_type}" job to ${detectedStatus}?`,
+          }),
+        };
+      }
+    }
+
     if (!statusCustomerName) {
       return {
         intent: 'UPDATE_JOB_STATUS',
@@ -1306,9 +1461,57 @@ export function interpretDeterministically(transcript: string): ParsedVoiceComma
       };
     }
 
+    if (matches.length > 1) {
+      return {
+        intent: 'UPDATE_JOB_STATUS',
+        confidence: 0.7,
+        source: 'deterministic',
+        transcript,
+        normalizedTranscript: normalized,
+        requiresConfirmation: false,
+        needsClarification: true,
+        missingFields: ['customerId'],
+        ambiguousCustomers: matches.map((m) => ({ id: m.id, name: m.name, phone: m.phone })),
+        clarificationQuestion: localizeReply(lang, {
+          hinglish: `"${statusCustomerName}" se kai customers match huye. Pura naam batayein.`,
+          hi: `"${statusCustomerName}" से कई ग्राहक मिले। पूरा नाम बताएं।`,
+          mr: `"${statusCustomerName}" शी काही ग्राहक जुळले. पूर्ण नाव सांगा.`,
+          en: `More than one customer matches "${statusCustomerName}". Please say the full name.`,
+        }),
+        extracted: { customerName: statusCustomerName, jobStatus: detectedStatus },
+        assistantReply: 'Multiple customers matched. Ask which one.',
+      };
+    }
+
     const customer = matches[0];
-    const jobs = listJobs({ customerId: customer.id }).filter((j) => j.status !== 'Cancelled');
-    const targetJob = pickJobForStatusUpdate(jobs, detectedStatus!);
+    const matchedJobs = matchOpenJobs(listJobs({ customerId: customer.id }), { serviceHint: service });
+
+    if (matchedJobs.kind === 'many') {
+      const hint = matchedJobs.jobs
+        .slice(0, 4)
+        .map((j) => j.service_type)
+        .join(', ');
+      return {
+        intent: 'UPDATE_JOB_STATUS',
+        confidence: 0.7,
+        source: 'deterministic',
+        transcript,
+        normalizedTranscript: normalized,
+        requiresConfirmation: false,
+        needsClarification: true,
+        missingFields: ['jobId'],
+        clarificationQuestion: localizeReply(lang, {
+          hinglish: `${customer.name} ke kai jobs hain (${hint}). Kaunsa "${detectedStatus}" mark karna hai?`,
+          hi: `${customer.name} के कई जॉब हैं (${hint})। कौन सा "${detectedStatus}" करें?`,
+          mr: `${customer.name} यांची अनेक कामे आहेत (${hint}). कोणते "${detectedStatus}" करायचे?`,
+          en: `${customer.name} has several jobs (${hint}). Which one should be marked ${detectedStatus}?`,
+        }),
+        extracted: { customerId: customer.id, customerName: customer.name, jobStatus: detectedStatus },
+        assistantReply: 'Multiple jobs — clarify which status to update.',
+      };
+    }
+
+    const targetJob = matchedJobs.kind === 'one' ? matchedJobs.job : undefined;
 
     if (!targetJob) {
       return {
@@ -1351,6 +1554,7 @@ export function interpretDeterministically(transcript: string): ParsedVoiceComma
         jobId: targetJob.id,
         service: targetJob.service_type,
         jobStatus: detectedStatus,
+        updateField: 'status',
       },
       assistantReply: localizeReply(lang, {
         hinglish: `${customer.name} ka "${targetJob.service_type}" job status "${detectedStatus}" update karein?`,
@@ -1400,8 +1604,68 @@ export function interpretDeterministically(transcript: string): ParsedVoiceComma
     };
   }
 
-  // 10. Action: Create Job (with auto-create customer if new)
+  if (isWorkShiftStatement(lower) && !isExistingJobUpdateRequest(lower)) {
+    return {
+      intent: 'UNKNOWN',
+      confidence: 0.35,
+      source: 'deterministic',
+      transcript,
+      normalizedTranscript: normalized,
+      requiresConfirmation: false,
+      needsClarification: true,
+      missingFields: ['intent'],
+      clarificationQuestion: localizeReply(lang, {
+        hinglish: 'Ye appointment update nahi laga. Time badalna ho to "appointment" ya "time" boliye.',
+        hi: 'यह अपॉइंटमेंट बदलाव नहीं लगा। समय बदलना हो तो "समय" बोलें।',
+        mr: 'हा अपॉइंटमेंट बदल वाटला नाही. वेळ बदलायची असल्यास "वेळ" म्हणा.',
+        en: 'That did not sound like an appointment change. Name the appointment or time if you want to reschedule.',
+      }),
+      extracted: {},
+      assistantReply: 'Work-shift sentence is not an appointment update.',
+    };
+  }
+
+  // 10. Action: Create Job — only when the action is a new booking, or there is no open job to update.
   if (service || /\b(job|kaam|appointment|repair|service|add|create|book|schedule)\b/i.test(lower)) {
+    if (!isExplicitJobCreate(lower) && customerName) {
+      const nameMatches = findCustomersByNameForVoice(customerName);
+      if (nameMatches.length === 1) {
+        const open = matchOpenJobs(listJobs({ customerId: nameMatches[0].id }), { serviceHint: service });
+        if (open.kind === 'one' || open.kind === 'many') {
+          const hint =
+            open.kind === 'many'
+              ? open.jobs
+                  .slice(0, 4)
+                  .map((j) => j.service_type)
+                  .join(', ')
+              : open.job.service_type;
+          return {
+            intent: 'UPDATE_JOB_APPOINTMENT',
+            confidence: 0.6,
+            source: 'deterministic',
+            transcript,
+            normalizedTranscript: normalized,
+            requiresConfirmation: false,
+            needsClarification: true,
+            missingFields: ['intent'],
+            clarificationQuestion: localizeReply(lang, {
+              hinglish: `${nameMatches[0].name} ka open job pehle se hai (${hint}). Usi ko update karna hai, ya naya job? Naye job ke liye "naya job banao" bolein.`,
+              hi: `${nameMatches[0].name} का काम पहले से है (${hint})। अपडेट करें या नया जॉब?`,
+              mr: `${nameMatches[0].name} यांचे काम आधीच आहे (${hint}). अपडेट करायचे की नवीन काम?`,
+              en: `${nameMatches[0].name} already has an open job (${hint}). Should that be updated, or do you want a new job? Say "naya job banao" to create one.`,
+            }),
+            extracted: {
+              customerId: nameMatches[0].id,
+              customerName: nameMatches[0].name,
+              service,
+              jobId: open.kind === 'one' ? open.job.id : undefined,
+            },
+            assistantReply: 'Existing job — clarify update or new job.',
+          };
+        }
+      }
+    }
+
     const missing: string[] = [];
     if (!customerName) missing.push('customerName');
     if (!service) missing.push('service');
@@ -1735,11 +1999,138 @@ const jobDraftNlpBundle: JobDraftNlpExtractors = {
   isPlausiblePersonToken,
 };
 
+function conversationExtractors(): ConversationExtractors {
+  return {
+    normalize: (text) => applyCorrections(normalizeMultilingualText(text)),
+    extractCustomerName,
+    extractService,
+    extractAmounts,
+    extractAppointment,
+    isPlausiblePersonToken,
+    titleCase,
+  };
+}
+
+function attachConversationalStatusDraft(
+  result: ParsedVoiceCommand,
+  conversation?: import('./voiceConversation.js').VoiceConversation | null,
+): ParsedVoiceCommand {
+  if (result.intent !== 'UPDATE_JOB_STATUS' || !result.requiresConfirmation || result.needsClarification) return result;
+  if (!result.extracted.jobId || !result.extracted.jobStatus) return result;
+  const job = getJobById(result.extracted.jobId);
+  if (!job) return result;
+  if (conversation?.allowedJobIds?.length && !conversation.allowedJobIds.includes(job.id)) {
+    return {
+      ...result,
+      requiresConfirmation: false,
+      needsClarification: true,
+      missingFields: ['jobId'],
+      clarificationQuestion: localizeReply(getSettings().response_language, {
+        hinglish: 'Yeh job ab list se match nahi karta. Dubara choose karein.',
+        hi: 'यह जॉब अब सूची से मेल नहीं खाता। फिर से चुनें।',
+        mr: 'हे काम आता यादीत जुळत नाही. पुन्हा निवडा.',
+        en: 'That job no longer matches the list. Please choose again.',
+      }),
+      updateDraft: undefined,
+    };
+  }
+  if (conversation?.allowedJobIds?.length) {
+    const refreshed = getJobById(job.id);
+    if (!refreshed || refreshed.status === 'Completed' || refreshed.status === 'Cancelled') {
+      return {
+        ...result,
+        requiresConfirmation: false,
+        needsClarification: true,
+        missingFields: ['jobId'],
+        clarificationQuestion: localizeReply(getSettings().response_language, {
+          hinglish: 'Yeh job ab complete ho chuka hai ya list se hat gaya hai.',
+          hi: 'यह जॉब अब पूरा हो चुका है या सूची से हट गया है।',
+          mr: 'हे काम आता पूर्ण झाले आहे किंवा यादीत नाही.',
+          en: 'That job is already completed or no longer on the list.',
+        }),
+        updateDraft: undefined,
+      };
+    }
+  }
+  const updateDraft = issueUpdateDraft({
+    action: 'UPDATE_JOB_FIELD',
+    jobId: job.id,
+    customerId: job.customer_id,
+    field: 'status',
+    existingValue: job.status,
+    proposedValue: result.extracted.jobStatus,
+    recordUpdatedAt: job.updated_at,
+    displayExisting: job.status,
+    displayProposed: result.extracted.jobStatus,
+  });
+  return {
+    ...result,
+    extracted: {
+      ...result.extracted,
+      customerId: job.customer_id,
+      customerName: job.customer_name,
+      service: job.service_type,
+      jobId: job.id,
+    },
+    updateDraft,
+  };
+}
+
+function applyConversationStep(transcript: string, step: Exclude<ConversationStep, { type: 'fresh' }>): ParsedVoiceCommand {
+  if (step.type === 'ask') return conversationAskCommand(step, transcript);
+  if (step.type === 'expired') return conversationTerminalCommand('expired', transcript);
+  if (step.type === 'cancelled') return conversationTerminalCommand('cancelled', transcript, step.action);
+  const parsed = interpretDeterministically(step.sentence, {
+    activeJobId: step.conversation.activeJobId ?? undefined,
+  });
+  const withDraft =
+    step.conversation.activeAction === 'MARK_JOB_COMPLETE' ? attachConversationalStatusDraft(parsed, step.conversation) : parsed;
+  return {
+    ...withDraft,
+    transcript,
+    conversation: syncVoiceConversation(step.conversation, withDraft),
+  };
+}
+
 export async function interpretVoiceCommand(
   transcript: string,
-  options?: { jobDraft?: JobVoiceDraft | null }
+  options?: {
+    jobDraft?: JobVoiceDraft | null;
+    conversation?: VoiceConversation | null;
+    quickAction?: VoiceQuickAction;
+    conversationSelection?: { jobId?: number; customerId?: number };
+  }
 ): Promise<ParsedVoiceCommand> {
+  if (options?.quickAction) {
+    const step = beginVoiceQuickAction(options.quickAction);
+    if (step.type === 'fresh') return interpretVoiceCommand(transcript);
+    return applyConversationStep(transcript, step);
+  }
+  if (options?.conversation) {
+    options.conversation = normalizeVoiceConversation(options.conversation);
+    const cleaned = conversationExtractors()
+      .normalize(transcript)
+      .replace(/[.?!।]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned && isDraftCancelUtterance(cleaned)) {
+      return conversationTerminalCommand('cancelled', transcript, options.conversation.activeAction);
+    }
+  }
+  if (options?.conversation && (options.conversationSelection?.jobId || options.conversationSelection?.customerId)) {
+    const picked = applyConversationListSelection(options.conversation, options.conversationSelection);
+    if (picked) return applyConversationStep(transcript || 'selection', picked);
+    return conversationTerminalCommand('expired', transcript || 'selection', options.conversation.activeAction);
+  }
+  if (options?.conversation) {
+    const step = continueVoiceConversation(transcript, options.conversation, conversationExtractors());
+    if (step.type !== 'fresh') return applyConversationStep(transcript, step);
+  }
+
   const incomingDraft = options?.jobDraft ?? null;
+  const activeJobId =
+    typeof incomingDraft?.extracted.jobId === 'number' ? incomingDraft.extracted.jobId : undefined;
+  const voiceContext: VoiceInterpretContext = { activeJobId };
 
   let activeDraft = incomingDraft;
 
@@ -1748,39 +2139,36 @@ export async function interpretVoiceCommand(
     if (typeof continued === 'object') {
       return continued;
     }
-    const probe = interpretDeterministically(transcript);
+    const probe = interpretDeterministically(transcript, voiceContext);
     if (shouldClearDraftForNewCommand(probe)) {
-      const base = await interpretVoiceCommandInner(transcript);
+      const base = await interpretVoiceCommandInner(transcript, voiceContext);
       return { ...base, jobDraft: null, draftCleared: true };
     }
-    if (probe.intent === 'CREATE_JOB' && (probe.extracted.service || probe.extracted.appointmentAt)) {
+    if (
+      probe.intent === 'CREATE_JOB' &&
+      (probe.extracted.service || probe.extracted.appointmentAt) &&
+      incomingDraft.missingFields.length === 0
+    ) {
       activeDraft = null;
     }
   }
 
-  let result = await interpretVoiceCommandInner(transcript);
+  let result = await interpretVoiceCommandInner(transcript, voiceContext);
 
-  if (result.intent === 'CREATE_JOB' && result.needsClarification) {
+  if (result.intent === 'CREATE_JOB' && (result.needsClarification || result.requiresConfirmation)) {
     const draft = buildJobDraftFromParse(result, transcript, activeDraft);
-    return {
-      ...result,
-      extracted: { ...draft.extracted },
-      missingFields: draft.missingFields,
-      jobDraft: draft,
-    };
+    return finalizeJobDraft(draft, jobDraftNlpBundle);
   }
 
-  if (result.intent === 'CREATE_JOB' && result.requiresConfirmation) {
-    const draft = buildJobDraftFromParse(result, transcript, activeDraft);
-    return { ...result, jobDraft: draft };
-  }
-
-  return result;
+  return { ...result, conversation: options?.conversation ? null : result.conversation ?? null };
 }
 
-async function interpretVoiceCommandInner(transcript: string): Promise<ParsedVoiceCommand> {
+async function interpretVoiceCommandInner(
+  transcript: string,
+  context?: VoiceInterpretContext,
+): Promise<ParsedVoiceCommand> {
   // Always produce reliable deterministic interpretation; optionally enrich via LLM only if configured
-  const deterministic = interpretDeterministically(transcript);
+  const deterministic = interpretDeterministically(transcript, context);
   const trustDeterministic = new Set<VoiceIntent>([
     'UPDATE_JOB_STATUS',
     'UPDATE_JOB_APPOINTMENT',

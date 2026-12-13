@@ -11,7 +11,7 @@ export function resolveVoiceWorkNavigation(result: ParsedVoiceCommand): WorkNavi
     case 'LIST_UPCOMING_JOBS':
       return { section: 'jobs', jobTimeFilter: 'upcoming' };
     case 'CHECK_PENDING_PAYMENTS':
-      return { section: 'customers', outstandingOnly: true };
+      return null;
     case 'GET_CUSTOMER_HISTORY':
       return {
         section: 'customers',
