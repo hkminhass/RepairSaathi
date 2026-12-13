@@ -20,6 +20,8 @@ import {
 } from './voiceQuickActionLists.js';
 import { isExplicitJobCreate } from './voiceActionLexicon.js';
 import { isDraftCancelUtterance } from './voiceJobDraft.js';
+import { extractCorrectedMoneyAmount, isGeneralCorrectionPhrase } from './voiceMoneyCorrections.js';
+import { sliceBeforeNextFieldCue } from './voiceNlp.js';
 
 export type VoiceQuickAction =
   | 'CREATE_JOB'
@@ -527,7 +529,41 @@ function isExplicitReplacement(normalized: string, action: VoiceQuickAction): bo
   return creating || completing || paying || balance;
 }
 
-function readSlots(text: string, current: VoiceConversation, nlp: ConversationExtractors): VoiceConversationSlots | 'ambiguous' {
+export type ReadSlotsResult =
+  | { kind: 'ok'; slots: VoiceConversationSlots }
+  | { kind: 'ambiguous' }
+  | { kind: 'moneyClarify'; low: number; high: number };
+
+function applySlotMoney(
+  text: string,
+  current: VoiceConversation,
+  slots: VoiceConversationSlots,
+  nlp: ConversationExtractors,
+): ReadSlotsResult | null {
+  const wantsPayment = current.activeAction === 'RECORD_PAYMENT' || current.pendingQuestion === 'AMOUNT';
+  const wantsEstimate = current.activeAction === 'CREATE_JOB' || current.pendingQuestion === 'APPOINTMENT';
+  if (!wantsPayment && !wantsEstimate) return null;
+
+  const field = wantsPayment && !wantsEstimate ? 'payment' : wantsEstimate && !wantsPayment ? 'estimate' : 'any';
+  const prior = wantsPayment ? slots.amount : slots.estimatedCost;
+  const normalized = nlp.normalize(text);
+  const { amount, clarify } = extractCorrectedMoneyAmount(normalized, { field, priorValue: prior });
+  if (clarify) return { kind: 'moneyClarify', low: clarify.low, high: clarify.high };
+  if (amount != null && amount > 0) {
+    if (wantsPayment || field === 'any') slots.amount = amount;
+    if (wantsEstimate || field === 'any') slots.estimatedCost = amount;
+    return null;
+  }
+  const amounts = nlp.extractAmounts(text);
+  const fallback = wantsPayment ? amounts.paymentAmount || amounts.anyAmount : amounts.estimatedCost || amounts.anyAmount;
+  if (fallback && fallback > 0) {
+    if (wantsPayment) slots.amount = fallback;
+    if (wantsEstimate) slots.estimatedCost = fallback;
+  }
+  return null;
+}
+
+function readSlots(text: string, current: VoiceConversation, nlp: ConversationExtractors): ReadSlotsResult {
   const slots: VoiceConversationSlots = { ...current.collectedSlots };
   if (current.pendingQuestion === 'JOB') {
     const service = nlp.extractService(text);
@@ -535,20 +571,33 @@ function readSlots(text: string, current: VoiceConversation, nlp: ConversationEx
       slots.service = service;
       delete slots.jobId;
     }
-    return slots;
+    return { kind: 'ok', slots };
   }
-  const nameHit = nlp.extractCustomerName(text);
-  if (nameHit.ambiguous) return 'ambiguous';
-  let spokenName = nameHit.name;
-  if (!spokenName && (current.pendingQuestion === 'CUSTOMER_NAME' || current.pendingQuestion === null) && isNameOnly(text, nlp)) {
-    spokenName = nlp.titleCase(text);
-  }
-  if (spokenName && spokenName.toLowerCase() !== (slots.customerName || '').toLowerCase()) {
-    slots.customerName = spokenName;
-    delete slots.customerId;
-    delete slots.jobId;
-  } else if (spokenName) {
-    slots.customerName = spokenName;
+
+  const nameIs = text.match(/\b(?:the\s+)?(?:customer\s+)?name\s+is\s+(.+)/i);
+  if (nameIs) {
+    const raw = sliceBeforeNextFieldCue(nameIs[1]);
+    const ext = nlp.extractCustomerName(`name is ${raw}`);
+    if (ext.ambiguous) return { kind: 'ambiguous' };
+    if (ext.name) {
+      slots.customerName = ext.name;
+      delete slots.customerId;
+      delete slots.jobId;
+    }
+  } else {
+    const nameHit = nlp.extractCustomerName(text);
+    if (nameHit.ambiguous) return { kind: 'ambiguous' };
+    let spokenName = nameHit.name;
+    if (!spokenName && (current.pendingQuestion === 'CUSTOMER_NAME' || current.pendingQuestion === null) && isNameOnly(text, nlp)) {
+      spokenName = nlp.titleCase(text);
+    }
+    if (spokenName && spokenName.toLowerCase() !== (slots.customerName || '').toLowerCase()) {
+      slots.customerName = spokenName;
+      delete slots.customerId;
+      delete slots.jobId;
+    } else if (spokenName) {
+      slots.customerName = spokenName;
+    }
   }
 
   const service = nlp.extractService(text);
@@ -557,19 +606,14 @@ function readSlots(text: string, current: VoiceConversation, nlp: ConversationEx
     delete slots.jobId;
   }
 
-  if (current.activeAction === 'RECORD_PAYMENT' || current.pendingQuestion === 'AMOUNT') {
-    const amounts = nlp.extractAmounts(text);
-    const amount = amounts.paymentAmount || amounts.anyAmount;
-    if (amount && amount > 0) slots.amount = amount;
-  }
+  const moneyResult = applySlotMoney(text, current, slots, nlp);
+  if (moneyResult) return moneyResult;
 
   if (current.activeAction === 'CREATE_JOB') {
-    const amounts = nlp.extractAmounts(text);
-    if (amounts.estimatedCost && amounts.estimatedCost > 0) slots.estimatedCost = amounts.estimatedCost;
     const appt = nlp.extractAppointment(text);
     if (appt.appointmentAt) slots.appointmentPhrase = text;
   }
-  return slots;
+  return { kind: 'ok', slots };
 }
 
 function openJobs(customerId: number) {
@@ -689,6 +733,93 @@ export function applyConversationListSelection(
   return null;
 }
 
+function inferPendingForCorrection(current: VoiceConversation, normalized: string): VoicePendingQuestion | null {
+  if (isGeneralCorrectionPhrase(normalized)) {
+    if (current.activeAction === 'RECORD_PAYMENT' || current.collectedSlots.amount != null) return 'AMOUNT';
+    if (current.activeAction === 'CREATE_JOB' && (current.collectedSlots.estimatedCost != null || /\b(estimate|cost|amount)\b/i.test(normalized))) {
+      return current.pendingQuestion;
+    }
+    if (/\b(name|naam|customer)\b/i.test(normalized)) return 'CUSTOMER_NAME';
+    if (/\b(appointment|time|baje|pm|am)\b/i.test(normalized)) return 'APPOINTMENT';
+  }
+  return current.pendingQuestion;
+}
+
+function continueReadyConversation(
+  transcript: string,
+  current: VoiceConversation,
+  nlp: ConversationExtractors,
+): ConversationStep {
+  const normalized = cleanUtterance(nlp.normalize(transcript));
+  if (!normalized) {
+    return {
+      type: 'compose',
+      conversation: current,
+      sentence: composeSentence(current.activeAction, current.collectedSlots),
+    };
+  }
+  if (isDraftCancelUtterance(normalized)) return { type: 'cancelled', action: current.activeAction };
+  if (isExplicitReplacement(normalized, current.activeAction) && !isGeneralCorrectionPhrase(normalized)) {
+    return { type: 'fresh' };
+  }
+
+  const pendingHint = inferPendingForCorrection(current, normalized);
+  const read = readSlots(normalized, { ...current, pendingQuestion: pendingHint }, nlp);
+  if (read.kind === 'ambiguous') {
+    return ask(
+      current,
+      { ...current.collectedSlots },
+      'CUSTOMER_NAME',
+      'ambiguous-customer',
+    );
+  }
+  if (read.kind === 'moneyClarify') {
+    const lang = getSettings().response_language;
+    const conversation = reissue(current, {
+      conversationStatus: 'AWAITING_INPUT',
+      pendingQuestion: 'AMOUNT',
+    });
+    return {
+      type: 'ask',
+      conversation,
+      question: {
+        hinglish: `₹${read.low} ya ₹${read.high}?`,
+        hi: `₹${read.low} या ₹${read.high}?`,
+        mr: `₹${read.low} की ₹${read.high}?`,
+        en: `Did you mean ₹${read.low} or ₹${read.high}?`,
+      },
+    };
+  }
+
+  const slots = read.slots;
+  const action = current.activeAction;
+
+  if (action === 'CREATE_JOB') {
+    if (!slots.customerName) return ask(current, slots, 'CUSTOMER_NAME');
+    if (!slots.service) return ask(current, slots, 'SERVICE');
+  } else if (action !== 'LIST_PENDING_PAYMENTS') {
+    if (!slots.customerName && !slots.customerId) return ask(current, slots, 'CUSTOMER_NAME');
+    const customer = resolveExistingCustomer(slots);
+    if (customer === 'none') return ask(current, slots, 'CUSTOMER_NAME', 'missing-customer');
+    if (customer === 'ambiguous') return ask(current, slots, 'CUSTOMER_NAME', 'ambiguous-customer');
+  }
+
+  if (action === 'RECORD_PAYMENT' && !slots.amount) {
+    return ask(current, slots, 'AMOUNT');
+  }
+
+  const conversation = reissue(current, {
+    collectedSlots: slots,
+    pendingQuestion: null,
+    conversationStatus: 'READY',
+    missingSlots: [],
+    activeCustomerId: slots.customerId ?? current.activeCustomerId ?? null,
+    activeJobId: slots.jobId ?? current.activeJobId ?? null,
+    activeDraftId: null,
+  });
+  return { type: 'compose', conversation, sentence: composeSentence(action, slots) };
+}
+
 export function continueVoiceConversation(
   transcript: string,
   current: VoiceConversation,
@@ -696,6 +827,9 @@ export function continueVoiceConversation(
 ): ConversationStep {
   const verdict = verifyVoiceConversation(current);
   if (verdict !== 'ok') return { type: 'expired' };
+  if (current.conversationStatus === 'READY') {
+    return continueReadyConversation(transcript, current, nlp);
+  }
   if (current.conversationStatus !== 'AWAITING_INPUT') return { type: 'expired' };
 
   const normalized = cleanUtterance(nlp.normalize(transcript));
@@ -797,10 +931,23 @@ export function continueVoiceConversation(
   }
 
   const read = readSlots(normalized, current, nlp);
-  if (read === 'ambiguous') {
+  if (read.kind === 'ambiguous') {
     return ask(current, { ...current.collectedSlots, customerName: normalized, customerId: undefined, jobId: undefined }, 'CUSTOMER_NAME', 'ambiguous-customer');
   }
-  const slots = read;
+  if (read.kind === 'moneyClarify') {
+    const conversation = reissue(current, { conversationStatus: 'AWAITING_INPUT', pendingQuestion: 'AMOUNT' });
+    return {
+      type: 'ask',
+      conversation,
+      question: {
+        hinglish: `₹${read.low} ya ₹${read.high}?`,
+        hi: `₹${read.low} या ₹${read.high}?`,
+        mr: `₹${read.low} की ₹${read.high}?`,
+        en: `Did you mean ₹${read.low} or ₹${read.high}?`,
+      },
+    };
+  }
+  const slots = read.slots;
   const action = current.activeAction;
 
   if (
@@ -937,11 +1084,17 @@ export function syncVoiceConversation(
   }
   const pending: VoicePendingQuestion | null = result.missingFields.includes('jobId')
     ? 'JOB'
-    : result.missingFields.includes('service')
-      ? 'SERVICE'
-      : result.missingFields.includes('customerName') || result.missingFields.includes('customerId')
-        ? 'CUSTOMER_NAME'
-        : current.pendingQuestion;
+    : result.missingFields.includes('amount')
+      ? 'AMOUNT'
+      : result.missingFields.includes('service')
+        ? 'SERVICE'
+        : result.missingFields.includes('appointmentAt') ||
+            result.missingFields.includes('appointment') ||
+            result.missingFields.includes('appointmentPhrase')
+          ? 'APPOINTMENT'
+          : result.missingFields.includes('customerName') || result.missingFields.includes('customerId')
+            ? 'CUSTOMER_NAME'
+            : current.pendingQuestion;
   return reissue(current, {
     collectedSlots: slots,
     pendingQuestion: pending,

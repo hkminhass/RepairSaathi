@@ -23,6 +23,8 @@ import type {
   VoiceQuickAction,
 } from '../types';
 import { createIdempotencyKey, formatINR, fromDatetimeLocalValue, toDatetimeLocalValue } from '../utils/format';
+import { pickBestSttHypothesis, refineSttFinalSegment } from '../speech/speechSttRefine';
+import { speechRecognitionLocale } from '../speech/speechRecognitionLang';
 import { appendSpeechSegment, normalizeSpeechSpaces } from '../utils/speechTranscript';
 import { resolveVoiceWorkNavigation } from '../voiceNavigation';
 import type { WorkNavigationTarget } from '../workNavigation';
@@ -44,12 +46,15 @@ import {
 } from '../voiceSession';
 import { endOfSpeechSilenceMs } from '../voiceTurnDetection';
 
+interface SpeechRecognitionResultItem {
+  isFinal: boolean;
+  length: number;
+  [index: number]: { transcript: string; confidence?: number };
+}
+
 interface SpeechRecognitionEventLike {
   resultIndex: number;
-  results: ArrayLike<{
-    isFinal: boolean;
-    0: { transcript: string };
-  }>;
+  results: ArrayLike<SpeechRecognitionResultItem>;
 }
 
 interface SpeechRecognitionLike {
@@ -75,12 +80,15 @@ function getSpeechRecognitionCtor(): SpeechCtor | null {
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
 }
 
-const LANGUAGE_OPTIONS: Array<{ value: VoiceLanguage; bcp47: string }> = [
-  { value: 'hinglish', bcp47: 'en-IN' },
-  { value: 'hi-IN', bcp47: 'hi-IN' },
-  { value: 'mr-IN', bcp47: 'mr-IN' },
-  { value: 'en-IN', bcp47: 'en-IN' },
-];
+function collectFinalTranscriptCandidates(result: SpeechRecognitionResultItem): string[] {
+  const out: string[] = [];
+  const limit = Math.min(result.length || 1, 5);
+  for (let j = 0; j < limit; j++) {
+    const piece = result[j]?.transcript?.trim();
+    if (piece) out.push(piece);
+  }
+  return out;
+}
 
 const DEMO_CHIP_KEYS: Array<{ labelKey: MessageKey; action: VoiceQuickAction }> = [
   { labelKey: 'voice.demo.addJob', action: 'CREATE_JOB' },
@@ -498,10 +506,13 @@ export function VoiceAssistantView({
     }
     listenPurposeRef.current = purpose;
     const recognition = new Ctor();
-    const langMeta = LANGUAGE_OPTIONS.find((l) => l.value === langRef.current) || LANGUAGE_OPTIONS[0];
-    recognition.lang = langMeta.bcp47;
+    recognition.lang = speechRecognitionLocale(langRef.current);
     recognition.continuous = false;
     recognition.interimResults = true;
+    const recAny = recognition as SpeechRecognitionLike & { maxAlternatives?: number };
+    if (typeof recAny.maxAlternatives === 'number' || 'maxAlternatives' in recAny) {
+      recAny.maxAlternatives = 5;
+    }
 
     recognition.onstart = () => {
       if (listenIdRef.current !== listenId) return;
@@ -511,12 +522,16 @@ export function VoiceAssistantView({
       let interim = '';
       let addedFinal = false;
       for (let i = event.resultIndex; i < event.results.length; i++) {
-        const piece = event.results[i][0].transcript;
-        if (event.results[i].isFinal) {
+        const result = event.results[i];
+        if (result.isFinal) {
+          const candidates = collectFinalTranscriptCandidates(result);
+          const picked = pickBestSttHypothesis(candidates, langRef.current);
+          const piece = refineSttFinalSegment(picked, langRef.current);
           finalBufferRef.current = appendSpeechSegment(finalBufferRef.current, piece);
           addedFinal = true;
         } else {
-          interim += piece;
+          const piece = result[0]?.transcript ?? '';
+          interim = interim ? `${interim} ${piece}` : piece;
         }
       }
       const finals = finalBufferRef.current;
@@ -728,12 +743,29 @@ export function VoiceAssistantView({
         }
       : null;
 
+    const prior = opts.fresh || opts.quickAction ? null : parsedRef.current;
+    const confirmationRevision =
+      prior?.requiresConfirmation && !prior.needsClarification && !opts.fresh && !opts.quickAction
+        ? {
+            intent: prior.intent,
+            extracted: {
+              ...prior.extracted,
+              ...editableExtracted,
+              paymentAmount: editableExtracted.paymentAmount ?? prior.extracted.paymentAmount,
+              estimatedCost: editableExtracted.estimatedCost ?? prior.extracted.estimatedCost,
+              customerName: editableExtracted.customerName ?? prior.extracted.customerName,
+            },
+            updateDraft: prior.updateDraft,
+          }
+        : undefined;
+
     try {
       const result = await api.interpretVoice(clean, {
         jobDraft: opts.fresh || opts.quickAction ? null : draftPayload,
         conversation: opts.fresh || opts.quickAction ? null : conversationRef.current,
         quickAction: opts.quickAction,
         conversationSelection: opts.selection,
+        confirmationRevision,
       });
       if (dropStaleInterpret(epoch)) return;
 
@@ -851,6 +883,7 @@ export function VoiceAssistantView({
       current.intent !== 'UPDATE_JOB_STATUS' &&
       current.intent !== 'UPDATE_JOB_APPOINTMENT' &&
       current.intent !== 'UPDATE_JOB_FIELD' &&
+      current.intent !== 'UPDATE_CUSTOMER' &&
       current.intent !== 'RECORD_PAYMENT'
     ) {
       applyRef.current({ type: 'ACTION_FAILED' });
@@ -1214,6 +1247,7 @@ export function VoiceAssistantView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
                 {(parsed.intent === 'CREATE_JOB' ||
                   parsed.intent === 'CREATE_CUSTOMER' ||
+                  parsed.intent === 'UPDATE_CUSTOMER' ||
                   parsed.intent === 'UPDATE_JOB_STATUS' ||
                   parsed.intent === 'UPDATE_JOB_APPOINTMENT' ||
                   parsed.intent === 'RECORD_PAYMENT') && (
@@ -1317,7 +1351,7 @@ export function VoiceAssistantView({
                     </Field>
                   </>
                 )}
-                {parsed.intent === 'CREATE_CUSTOMER' && (
+                {(parsed.intent === 'CREATE_CUSTOMER' || parsed.intent === 'UPDATE_CUSTOMER') && (
                   <Field label={t('voice.phone')}>
                     <input
                       type="text"
@@ -1421,9 +1455,9 @@ export function VoiceAssistantView({
             )}
           </div>
           {listening && <p className="mt-2 text-center text-xs text-charcoal/65 px-2">{t('voice.listeningPauseHint')}</p>}
-          {(interimText || (listening && transcript)) && (
+          {(listening && (transcript || interimText)) && (
             <p className="mt-2 text-sm italic text-indigo-700 bg-indigo-50 px-4 py-1.5 rounded-xl">
-              {t('voice.chat.heard')}: “{interimText || transcript}”
+              {t('voice.chat.heard')}: “{transcript || interimText}”
             </p>
           )}
         </div>
@@ -1462,6 +1496,7 @@ export function VoiceAssistantView({
             {t('voice.sendAnswer')}
           </button>
         </div>
+        <p className="mt-1.5 text-[11px] text-charcoal/55 px-1">{t('voice.nlpHint')}</p>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <button

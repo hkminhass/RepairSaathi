@@ -17,7 +17,11 @@ import type {
   VoiceIntent,
 } from '../types.js';
 import type { JobVoiceDraft } from './voiceJobDraft.js';
-import { issueUpdateDraft } from './voiceUpdateDraft.js';
+import { extractCustomerPhoneFromText, issueUpdateDraft } from './voiceUpdateDraft.js';
+import {
+  tryRevisePendingConfirmation,
+  type ConfirmationRevisionContext,
+} from './voicePendingConfirmation.js';
 import {
   applyConversationListSelection,
   beginVoiceQuickAction,
@@ -56,6 +60,7 @@ import {
   tryInterpretExistingJobUpdate,
 } from './voiceAppointmentReschedule.js';
 import { isJobPronounReference, isWorkShiftStatement, readVoiceAction } from './voiceActionLexicon.js';
+import { isCustomerPhoneUpdateRequest, tryInterpretCustomerPhoneUpdate } from './voiceCustomerUpdate.js';
 
 export { parseVoiceClock, setVoiceNlpTestNow };
 
@@ -517,6 +522,8 @@ export type CustomerNameExtraction = {
   dbAmbiguous?: Array<{ id: number; name: string; phone: string }>;
 };
 
+const LABELED_NAME_OVERRIDES = new Set(['kal', 'kaal', 'cal', 'aaj', 'ajj', 'aajj', 'subah', 'shaam', 'am', 'pm']);
+
 export function isPlausiblePersonToken(token: string): boolean {
   const bare = token.replace(/[^a-z'-]/gi, '');
   if (bare.length < 2 || bare.length > 24) return false;
@@ -524,6 +531,14 @@ export function isPlausiblePersonToken(token: string): boolean {
   if (/^\d/.test(bare)) return false;
   if (NOT_A_PERSON_NAME.has(bare.toLowerCase())) return false;
   return /^[a-z](?:[a-z'-]*[a-z])?$/i.test(bare);
+}
+
+function isPlausibleLabeledNameToken(token: string): boolean {
+  const bare = token.replace(/[^a-z'-]/gi, '').toLowerCase();
+  if (bare.length < 2 || bare.length > 24) return false;
+  if (/^\d+$/.test(bare) || /^\d/.test(bare)) return false;
+  if (LABELED_NAME_OVERRIDES.has(bare)) return true;
+  return isPlausiblePersonToken(token);
 }
 
 const TRAILING_NAME_GRAMMAR = new Set([
@@ -551,8 +566,29 @@ function normalizePersonName(raw: string): string | undefined {
   return titleCase(parts.join(' '));
 }
 
+function normalizeLabeledPersonName(raw: string): string | undefined {
+  const trimmed = trimTrailingGrammarFromNameCapture(sliceBeforeNextFieldCue(raw));
+  const parts: string[] = [];
+  for (const token of trimmed.trim().split(/\s+/)) {
+    if (!isPlausibleLabeledNameToken(token)) continue;
+    const lower = token.toLowerCase();
+    if (parts.length > 0 && parts[parts.length - 1].toLowerCase() === lower) continue;
+    parts.push(token);
+  }
+  if (parts.length === 0) return undefined;
+  return titleCase(parts.join(' '));
+}
+
 function addUniqueCandidate(bucket: string[], raw?: string) {
   const name = raw ? normalizePersonName(raw) : undefined;
+  if (!name) return;
+  if (!bucket.some((c) => c.toLowerCase() === name.toLowerCase())) {
+    bucket.push(name);
+  }
+}
+
+function addUniqueLabeledCandidate(bucket: string[], raw?: string) {
+  const name = raw ? normalizeLabeledPersonName(raw) : undefined;
   if (!name) return;
   if (!bucket.some((c) => c.toLowerCase() === name.toLowerCase())) {
     bucket.push(name);
@@ -591,7 +627,7 @@ function collectExplicitCustomerNameFromLabels(normalized: string): string[] {
   ];
   for (const pattern of patterns) {
     for (const m of normalized.matchAll(pattern)) {
-      addUniqueCandidate(explicit, trimExplicitCustomerNameCapture(m[1]));
+      addUniqueLabeledCandidate(explicit, m[1]);
     }
   }
   return explicit;
@@ -1031,7 +1067,7 @@ export function interpretDeterministically(
   const customerExtraction = extractCustomerName(speechNormalized);
   const customerName = customerExtraction.name;
   const service = extractService(speechNormalized);
-  const phone = extractPhone(speechNormalized);
+  const phone = extractCustomerPhoneFromText(speechNormalized) || extractPhone(speechNormalized);
   const appt = extractAppointment(speechNormalized);
   let appointmentAt = appt.appointmentAt;
   let appointmentDisplay = appt.appointmentDisplay;
@@ -1153,6 +1189,17 @@ export function interpretDeterministically(
       extracted: {},
       assistantReply: 'Bare update word — ask what to change.',
     };
+  }
+
+  if (!isExplicitJobCreate(lower) && isCustomerPhoneUpdateRequest(lower)) {
+    const customerPhone = tryInterpretCustomerPhoneUpdate({
+      transcript,
+      normalized,
+      lower,
+      lang,
+      customerName,
+    });
+    if (customerPhone) return customerPhone;
   }
 
   if (!isExplicitJobCreate(lower) && isExistingJobUpdateRequest(lower)) {
@@ -1566,7 +1613,11 @@ export function interpretDeterministically(
   }
 
   // 9. Action: Create Customer only (no service mentioned)
-  if (/\b(customer|client)\b/i.test(lower) && /\b(add|create|naya|new|jodo)\b/i.test(lower) && !service) {
+  const createCustomerPhrase =
+    (/\b(customer|client)\b/i.test(lower) && /\b(add|create|naya|new|jodo)\b/i.test(lower) && !service) ||
+    /\badd\s+(?:a\s+)?new\s+customer\b/i.test(lower) ||
+    (/\bnamed\b/i.test(lower) && /\b(?:phone|mobile|number)\b/i.test(lower) && !service);
+  if (createCustomerPhrase) {
     const missing: string[] = [];
     if (!customerName) missing.push('customerName');
     return {
@@ -2099,6 +2150,7 @@ export async function interpretVoiceCommand(
     conversation?: VoiceConversation | null;
     quickAction?: VoiceQuickAction;
     conversationSelection?: { jobId?: number; customerId?: number };
+    confirmationRevision?: ConfirmationRevisionContext | null;
   }
 ): Promise<ParsedVoiceCommand> {
   if (options?.quickAction) {
@@ -2125,6 +2177,16 @@ export async function interpretVoiceCommand(
   if (options?.conversation) {
     const step = continueVoiceConversation(transcript, options.conversation, conversationExtractors());
     if (step.type !== 'fresh') return applyConversationStep(transcript, step);
+  }
+
+  if (options?.confirmationRevision && options.conversation?.conversationStatus !== 'READY') {
+    const revised = tryRevisePendingConfirmation(transcript, options.confirmationRevision);
+    if (revised) {
+      return {
+        ...revised,
+        conversation: options.conversation ?? null,
+      };
+    }
   }
 
   const incomingDraft = options?.jobDraft ?? null;

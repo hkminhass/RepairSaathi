@@ -265,6 +265,22 @@ test('a new quick action clears the previous conversation before processing', ()
   assert.equal(types(next.effects).includes('stop_speech'), true);
 });
 
+test('spoken amount correction at confirm re-interprets instead of rejecting', () => {
+  let state = apply(initialVoiceSession(), { type: 'ASSISTANT_TURN', kind: 'confirmation' }).state;
+  const mic = apply(state, { type: 'USER_START_MIC' });
+  assert.equal(mic.state.listenPurpose, 'confirm');
+  const revise = apply(mic.state, { type: 'FINAL', text: 'No, I said 2000' });
+  assert.equal(types(revise.effects).includes('submit_transcript'), true);
+  assert.equal(types(revise.effects).includes('show_not_approval'), false);
+});
+
+test('typed amount correction at confirm also re-interprets', () => {
+  const state = apply(initialVoiceSession(), { type: 'ASSISTANT_TURN', kind: 'confirmation' }).state;
+  const revise = apply(state, { type: 'MANUAL_TEXT', text: 'No, I said 2000' });
+  assert.equal(types(revise.effects).includes('submit_transcript'), true);
+  assert.equal(types(revise.effects).includes('show_not_approval'), false);
+});
+
 test('confirmation card does not write records until an explicit confirm', () => {
   let state = apply(initialVoiceSession(), { type: 'ASSISTANT_TURN', kind: 'confirmation' }).state;
   const shown = apply(state, { type: 'SPEECH_ENDED' });
@@ -334,6 +350,26 @@ test('spoken confirmation and cancellation are exact phrases only', () => {
   assert.equal(spokenCancel.state.phase, 'idle');
   assert.equal(types(spokenCancel.effects).includes('cancel'), true);
   assert.equal(types(spokenCancel.effects).includes('submit_transcript'), false);
+});
+
+test('job review confirm button works while auto-listening', () => {
+  let state = apply(initialVoiceSession(), { type: 'ASSISTANT_TURN', kind: 'job_review' }).state;
+  assert.equal(state.jobReviewMode, true);
+  state = apply(state, { type: 'SPEECH_ENDED' }).state;
+  assert.equal(state.phase, 'listening');
+  const button = apply(state, { type: 'CONFIRM_BUTTON' });
+  assert.equal(types(button.effects).includes('confirm'), true);
+  assert.equal(button.state.inFlight, true);
+});
+
+test('job review voice save kr do confirms without backend round-trip on client', () => {
+  let state = apply(initialVoiceSession(), { type: 'ASSISTANT_TURN', kind: 'job_review' }).state;
+  state = apply(state, { type: 'SPEECH_ENDED' }).state;
+  state = apply(state, { type: 'USER_START_MIC' }).state;
+  const confirmed = apply(state, { type: 'FINAL', text: 'save kr do' });
+  assert.equal(types(confirmed.effects).includes('confirm'), true);
+  assert.equal(classifySpokenConfirmation('sev kar do'), 'confirm');
+  assert.equal(classifySpokenConfirmation('confirm and save'), 'confirm');
 });
 
 test('a follow-up answer of yes is not treated as saving', () => {

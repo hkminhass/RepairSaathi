@@ -1,6 +1,7 @@
 /** Pure conversation/microphone state for the voice assistant. No browser APIs. */
 
 import { isVoiceActionCancelUtterance } from './voiceCancelPhrases';
+import { isJobReviewApprovalPhrase, isLikelyConfirmationRevision } from './voiceReviewConfirm';
 import { MAX_VOICE_LISTEN_MS } from './voiceTurnDetection';
 
 export const LISTEN_TIMEOUT_MS = MAX_VOICE_LISTEN_MS;
@@ -118,6 +119,14 @@ const CONFIRM_PHRASES = new Set([
   'yes',
   'yes confirm',
   'yes save',
+  'yes confirm',
+  'confirm and save',
+  'confirm & save',
+  'save kar do',
+  'save karo',
+  'save kr do',
+  'save kara',
+  'haan save',
   'confirm',
   'confirm save',
   'confirm karo',
@@ -194,6 +203,7 @@ export function classifySpokenConfirmation(text: string): 'confirm' | 'cancel' |
   const normalized = normalizeUtterance(text);
   if (!normalized) return null;
   if (CONFIRM_PHRASES.has(normalized)) return 'confirm';
+  if (isJobReviewApprovalPhrase(text)) return 'confirm';
   if (CONFIRM_STEP_CANCEL_PHRASES.has(normalized)) return 'cancel';
   if (isExplicitVoiceCancelPhrase(text)) return 'cancel';
   return null;
@@ -560,7 +570,13 @@ export function reduceVoiceSession(state: VoiceSessionState, event: SessionEvent
         if (decision === 'cancel') return abortQuickActionStep(state);
         return submitTranscript(state, text, false);
       }
-      if (state.listenPurpose === 'confirm') return confirmDecision(state, text);
+      if (state.listenPurpose === 'confirm') {
+        const decision = classifySpokenConfirmation(text);
+        if (decision === 'confirm') return confirmDecision(state, text);
+        if (decision === 'cancel') return abortQuickActionStep(state);
+        if (isLikelyConfirmationRevision(text)) return submitTranscript(state, text, false);
+        return confirmDecision(state, text);
+      }
       if ((state.listenPurpose === 'answer' || state.followUp) && isExplicitVoiceCancelPhrase(text)) {
         return abortQuickActionStep(state);
       }
@@ -591,7 +607,13 @@ export function reduceVoiceSession(state: VoiceSessionState, event: SessionEvent
         if (decision === 'cancel') return abortQuickActionStep(state);
         return submitTranscript(state, text, false);
       }
-      if (state.phase === 'confirmation' || state.listenPurpose === 'confirm') return confirmDecision(state, text);
+      if (state.phase === 'confirmation' || state.listenPurpose === 'confirm') {
+        const decision = classifySpokenConfirmation(text);
+        if (decision === 'confirm') return confirmDecision(state, text);
+        if (decision === 'cancel') return abortQuickActionStep(state);
+        if (isLikelyConfirmationRevision(text)) return submitTranscript(state, text, false);
+        return confirmDecision(state, text);
+      }
       if (state.followUp && isExplicitVoiceCancelPhrase(text)) return abortQuickActionStep(state);
       const fresh = !state.followUp;
       return submitTranscript(state, text, fresh);
@@ -599,7 +621,11 @@ export function reduceVoiceSession(state: VoiceSessionState, event: SessionEvent
     case 'CANCEL':
       return abortQuickActionStep(state);
     case 'CONFIRM_BUTTON': {
-      const allowed = state.phase === 'confirmation' || state.listenPurpose === 'confirm';
+      const allowed =
+        state.phase === 'confirmation' ||
+        state.listenPurpose === 'confirm' ||
+        state.jobReviewMode ||
+        state.turnKind === 'job_review';
       if (!allowed || state.inFlight || state.confirmRequested) return stay(state);
       return {
         state: {

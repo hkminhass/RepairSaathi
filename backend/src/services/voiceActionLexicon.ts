@@ -186,7 +186,9 @@ export function readVoiceAction(lower: string): VoiceActionReading {
     targets.push('service');
   }
 
-  const phoneCue = /\b(?:phone|mobile|whatsapp)\b/i.test(text);
+  const phoneCue = /\b(?:phone|mobile|whatsapp|number|contact)\b/i.test(text);
+  const phoneImperative =
+    imperativeDo || /\b(?:add\s*karo|jodo|save|replace|daal\s*do|lagao|store)\b/i.test(text);
   const hasObject =
     targets.length > 0 ||
     phoneCue ||
@@ -205,7 +207,7 @@ export function readVoiceAction(lower: string): VoiceActionReading {
 
   if (
     phoneCue &&
-    (updateVerb || imperativeDo) &&
+    (updateVerb || phoneImperative) &&
     !explicitCreate &&
     !/\b(?:customer name is|naam hai|naav)\b/i.test(text)
   ) {

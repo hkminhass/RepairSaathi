@@ -114,6 +114,11 @@ export const api = {
       conversation?: VoiceConversation | null;
       quickAction?: VoiceQuickAction;
       conversationSelection?: { jobId?: number; customerId?: number };
+      confirmationRevision?: {
+        intent: ParsedVoiceCommand['intent'];
+        extracted: ParsedVoiceCommand['extracted'];
+        updateDraft?: ParsedVoiceCommand['updateDraft'];
+      } | null;
     },
   ) =>
     request<ParsedVoiceCommand>('/voice/interpret', {
@@ -124,6 +129,7 @@ export const api = {
         conversation: options?.conversation ?? undefined,
         quickAction: options?.quickAction,
         conversationSelection: options?.conversationSelection,
+        confirmationRevision: options?.confirmationRevision ?? undefined,
       }),
     }),
   confirmVoice: (payload: {
@@ -133,6 +139,7 @@ export const api = {
       | 'UPDATE_JOB_STATUS'
       | 'UPDATE_JOB_APPOINTMENT'
       | 'UPDATE_JOB_FIELD'
+      | 'UPDATE_CUSTOMER'
       | 'RECORD_PAYMENT';
     transcript: string;
     idempotency_key?: string;

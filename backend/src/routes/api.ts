@@ -22,7 +22,7 @@ import {
   updateSettings,
 } from '../services/businessService.js';
 import { interpretVoiceCommand } from '../services/voiceNlp.js';
-import { cancelUpdateDraft, confirmUpdateDraft, UpdateDraftError } from '../services/voiceUpdateDraft.js';
+import { cancelUpdateDraft, confirmUpdateDraft, isAcceptablePhone, UpdateDraftError } from '../services/voiceUpdateDraft.js';
 import type { JobStatus, VoiceUpdateDraftPayload } from '../types.js';
 
 export const apiRouter = Router();
@@ -298,6 +298,29 @@ const interpretSchema = z.object({
       customerId: z.number().int().positive().optional(),
     })
     .optional(),
+  confirmationRevision: z
+    .object({
+      intent: z.string(),
+      extracted: z.object({}).passthrough(),
+      updateDraft: z
+        .object({
+          draftId: z.string(),
+          action: z.enum(['UPDATE_JOB_FIELD', 'UPDATE_JOB_APPOINTMENT', 'UPDATE_CUSTOMER_FIELD']),
+          jobId: z.number().int().nonnegative(),
+          customerId: z.number(),
+          field: z.enum(['estimate', 'service', 'phone', 'appointment', 'status']),
+          existingValue: z.string(),
+          proposedValue: z.string(),
+          recordUpdatedAt: z.string(),
+          expiresAt: z.string(),
+          signature: z.string(),
+          displayExisting: z.string(),
+          displayProposed: z.string(),
+        })
+        .optional(),
+    })
+    .optional()
+    .nullable(),
 });
 
 apiRouter.post('/voice/interpret', async (req, res) => {
@@ -311,6 +334,10 @@ apiRouter.post('/voice/interpret', async (req, res) => {
     conversation: parsed.data.conversation as import('../services/voiceConversation.js').VoiceConversation | null | undefined,
     quickAction: parsed.data.quickAction,
     conversationSelection: parsed.data.conversationSelection,
+    confirmationRevision: parsed.data.confirmationRevision as
+      | import('../services/voicePendingConfirmation.js').ConfirmationRevisionContext
+      | null
+      | undefined,
   });
   if (!result.requiresConfirmation && !result.needsClarification && result.queryResult) {
     logActivity('voice_query', `Voice query: "${parsed.data.transcript}"`, 'voice', null, parsed.data.transcript);
@@ -321,6 +348,7 @@ apiRouter.post('/voice/interpret', async (req, res) => {
 const confirmSchema = z.object({
   intent: z.enum([
     'CREATE_CUSTOMER',
+    'UPDATE_CUSTOMER',
     'CREATE_JOB',
     'UPDATE_JOB_STATUS',
     'UPDATE_JOB_APPOINTMENT',
@@ -345,8 +373,8 @@ const confirmSchema = z.object({
   updateDraft: z
     .object({
       draftId: z.string().min(8),
-      action: z.enum(['UPDATE_JOB_FIELD', 'UPDATE_JOB_APPOINTMENT']),
-      jobId: z.number().int().positive(),
+      action: z.enum(['UPDATE_JOB_FIELD', 'UPDATE_JOB_APPOINTMENT', 'UPDATE_CUSTOMER_FIELD']),
+      jobId: z.number().int().nonnegative(),
       customerId: z.number().int().positive(),
       field: z.enum(['estimate', 'service', 'phone', 'appointment', 'status']),
       existingValue: z.string(),
@@ -381,6 +409,10 @@ apiRouter.post('/voice/confirm', (req, res) => {
     if (intent === 'CREATE_CUSTOMER') {
       if (!extracted.customerName) {
         res.status(400).json({ error: 'Customer name is required' });
+        return;
+      }
+      if (extracted.phone && !isAcceptablePhone(extracted.phone)) {
+        res.status(400).json({ error: 'That phone number is not valid.' });
         return;
       }
       const existing = findCustomersByName(extracted.customerName).find(
@@ -447,6 +479,26 @@ apiRouter.post('/voice/confirm', (req, res) => {
       return;
     }
 
+    if (intent === 'UPDATE_CUSTOMER') {
+      if (!updateDraft || updateDraft.action !== 'UPDATE_CUSTOMER_FIELD' || updateDraft.field !== 'phone') {
+        res.status(400).json({ error: 'A signed customer phone confirmation is required.' });
+        return;
+      }
+      const saved = confirmUpdateDraft(updateDraft as VoiceUpdateDraftPayload, {
+        idempotencyKey: idempotency_key,
+        transcript,
+        writeValue: extracted.phone ?? undefined,
+      });
+      res.status(200).json({
+        ok: true,
+        duplicate: saved.duplicate,
+        message: saved.message,
+        job: saved.job,
+        customer: saved.customer,
+      });
+      return;
+    }
+
     if (
       intent === 'UPDATE_JOB_FIELD' ||
       (intent === 'UPDATE_JOB_APPOINTMENT' && updateDraft) ||
@@ -454,6 +506,10 @@ apiRouter.post('/voice/confirm', (req, res) => {
     ) {
       if (!updateDraft) {
         res.status(400).json({ error: 'A signed update confirmation is required.' });
+        return;
+      }
+      if (updateDraft.action === 'UPDATE_CUSTOMER_FIELD') {
+        res.status(400).json({ error: 'Use the customer phone confirmation for this change.' });
         return;
       }
       if (intent === 'UPDATE_JOB_FIELD' && updateDraft.field === 'appointment') {

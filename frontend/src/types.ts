@@ -204,7 +204,7 @@ export interface VoiceConversation {
 
 export interface VoiceUpdateDraft {
   draftId: string;
-  action: 'UPDATE_JOB_FIELD' | 'UPDATE_JOB_APPOINTMENT';
+  action: 'UPDATE_JOB_FIELD' | 'UPDATE_JOB_APPOINTMENT' | 'UPDATE_CUSTOMER_FIELD';
   jobId: number;
   customerId: number;
   field: 'estimate' | 'service' | 'phone' | 'appointment' | 'status';

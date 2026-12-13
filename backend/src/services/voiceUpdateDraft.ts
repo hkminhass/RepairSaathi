@@ -2,12 +2,13 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { getDb } from '../db/database.js';
 import type { CustomerWithStats, JobWithPayment } from '../types.js';
 import { formatInr, getCustomerById, getJobById, updateCustomer, updateJob } from './businessService.js';
+import { extractCorrectedMoneyAmount } from './voiceMoneyCorrections.js';
 
 export type UpdateDraftField = 'estimate' | 'service' | 'phone' | 'appointment' | 'status';
 
 export interface VoiceUpdateDraft {
   draftId: string;
-  action: 'UPDATE_JOB_FIELD' | 'UPDATE_JOB_APPOINTMENT';
+  action: 'UPDATE_JOB_FIELD' | 'UPDATE_JOB_APPOINTMENT' | 'UPDATE_CUSTOMER_FIELD';
   jobId: number;
   customerId: number;
   field: UpdateDraftField;
@@ -138,7 +139,10 @@ export function confirmUpdateDraft(
   },
 ): { duplicate: boolean; message: string; job: JobWithPayment | null; customer: CustomerWithStats | null } {
   verifyUpdateDraft(draft);
-  if (options.clientJobId && options.clientJobId !== draft.jobId) {
+  if (draft.action === 'UPDATE_CUSTOMER_FIELD') {
+    return confirmCustomerFieldDraft(draft, options);
+  }
+  if (options.clientJobId && draft.jobId > 0 && options.clientJobId !== draft.jobId) {
     throw new UpdateDraftError('This confirmation is for a different job than the one that was matched.', 400);
   }
   const writeValue = options.writeValue?.trim() || '';
@@ -310,6 +314,9 @@ export function isAcceptablePhone(raw: string): boolean {
 
 /** Last money amount in an estimate utterance. "1500 se 2000" uses 2000. Clocks and phone-length numbers are ignored. */
 export function extractProposedEstimate(text: string): number | undefined {
+  const corrected = extractCorrectedMoneyAmount(text.toLowerCase(), { field: 'estimate' });
+  if (corrected.amount != null) return acceptMoney(corrected.amount);
+
   const withoutClocks = text.replace(/\b\d{1,2}(?::\d{2})?\s*(?:baje|vajta|am|pm)\b/gi, ' ');
   const fromTo = withoutClocks.match(/\b(\d{1,7})\s+se\s+(\d{1,7})\b/);
   if (fromTo) return acceptMoney(Number(fromTo[2]));
@@ -326,12 +333,139 @@ function acceptMoney(value: number): number | undefined {
   return value;
 }
 
+export function displayPhoneForConfirm(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '—';
+  return trimmed.replace(/\s+/g, ' ');
+}
+
+function normalizePhoneDigits(raw: string): string {
+  const collapsed = raw.trim().replace(/[\s-]+/g, '');
+  if (collapsed.startsWith('+')) return `+${collapsed.slice(1).replace(/\D/g, '')}`;
+  return collapsed.replace(/\D/g, '');
+}
+
+/** Extract phone for customer updates; preserves leading zeros (stored as string). */
+export function extractCustomerPhoneFromText(text: string): string | undefined {
+  const normalized = text
+    .replace(/\b(that is|that'?s|i\.e\.|matlab|means)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const patterns = [
+    /\b(?:phone|mobile|number|contact|whatsapp)\b[^0-9+]{0,28}(\+?\d[\d\s-]{7,18}\d)\b/i,
+    /\b(?:[:]\s*|,\s*)(\+?\d[\d\s-]{7,18}\d)\b/,
+    /\bfor\s+\w[^:]{0,24}[:]\s*(\+?\d[\d\s-]{7,18}\d)\b/i,
+    /\b(\+?\d[\d\s-]{9,14}\d)\s*(?:hai|hain|is|are)\b/i,
+  ];
+  for (const pattern of patterns) {
+    const m = normalized.match(pattern);
+    if (m?.[1] && isAcceptablePhone(m[1])) return normalizePhoneDigits(m[1]);
+  }
+  const runs = Array.from(normalized.matchAll(/(?<!\d)(\+?\d[\d\s-]{7,18}\d)(?!\d)/g));
+  for (let i = runs.length - 1; i >= 0; i -= 1) {
+    const raw = runs[i][1];
+    if (isAcceptablePhone(raw)) return normalizePhoneDigits(raw);
+  }
+  return undefined;
+}
+
 export function extractUpdatePhone(text: string): string | undefined {
-  if (!/\b(?:phone|mobile|whatsapp)\b/i.test(text)) return undefined;
+  if (!/\b(?:phone|mobile|whatsapp|number|contact)\b/i.test(text)) return undefined;
+  const fromCustomer = extractCustomerPhoneFromText(text);
+  if (fromCustomer) return fromCustomer;
   const matches = Array.from(text.matchAll(/(?:\+\d{1,3}[\s-]?)?(?:\d[\d\s-]{6,18}\d)/g));
   for (let i = matches.length - 1; i >= 0; i -= 1) {
     const raw = matches[i][0].trim();
-    if (isAcceptablePhone(raw)) return raw.replace(/\s+/g, ' ');
+    if (isAcceptablePhone(raw)) return normalizePhoneDigits(raw);
   }
   return undefined;
+}
+
+function confirmCustomerFieldDraft(
+  draft: VoiceUpdateDraft,
+  options: {
+    idempotencyKey?: string | null;
+    transcript?: string | null;
+    writeValue?: string | null;
+  },
+): { duplicate: boolean; message: string; job: JobWithPayment | null; customer: CustomerWithStats | null } {
+  const writeValue = options.writeValue?.trim() || '';
+  if (writeValue && writeValue !== draft.proposedValue.trim()) {
+    throw new UpdateDraftError('The confirmation card does not match the spoken change.', 400);
+  }
+  const proposed = draft.proposedValue;
+  const db = getDb();
+  const key = options.idempotencyKey?.trim() || null;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (key) {
+      const prior = db.prepare(`SELECT * FROM voice_update_drafts WHERE idempotency_key = ?`).get(key) as DraftRow | undefined;
+      if (prior) {
+        if (prior.status === 'confirmed' && prior.draft_id === draft.draftId) {
+          db.exec('COMMIT');
+          return {
+            duplicate: true,
+            message: 'This confirmation was already saved.',
+            job: null,
+            customer: getCustomerById(draft.customerId),
+          };
+        }
+        throw new UpdateDraftError('This confirmation key was already used.', 409);
+      }
+    }
+    const existing = db.prepare(`SELECT * FROM voice_update_drafts WHERE draft_id = ?`).get(draft.draftId) as DraftRow | undefined;
+    if (existing?.status === 'confirmed') {
+      throw new UpdateDraftError('This change was already confirmed.', 409);
+    }
+    if (existing?.status === 'cancelled') {
+      throw new UpdateDraftError('This change was cancelled. Nothing was saved.', 409);
+    }
+
+    const customer = getCustomerById(draft.customerId);
+    if (!customer) throw new UpdateDraftError('Customer not found.', 404);
+
+    if (draft.field !== 'phone') {
+      throw new UpdateDraftError('Only customer phone can be updated through this confirmation.', 400);
+    }
+    if (customer.updated_at !== draft.recordUpdatedAt || (customer.phone || '').trim() !== draft.existingValue.trim()) {
+      throw new UpdateDraftError(
+        'This record changed after the confirmation was prepared. Please review it and say the change again.',
+        409,
+      );
+    }
+
+    const phone = proposed.trim();
+    if (!isAcceptablePhone(phone)) throw new UpdateDraftError('That phone number is not valid.', 400);
+    updateCustomer(customer.id, { phone: normalizePhoneDigits(phone) });
+
+    db.prepare(`
+      INSERT INTO voice_update_drafts (
+        draft_id, idempotency_key, job_id, customer_id, field, existing_value, proposed_value, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'confirmed', ?)
+    `).run(
+      draft.draftId,
+      key,
+      0,
+      draft.customerId,
+      draft.field,
+      draft.existingValue,
+      phone,
+      new Date().toISOString(),
+    );
+    db.exec('COMMIT');
+    const refreshed = getCustomerById(draft.customerId);
+    return {
+      duplicate: false,
+      message: `${customer.name}'s phone number has been updated successfully.`,
+      job: null,
+      customer: refreshed,
+    };
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* already rolled back */
+    }
+    throw err;
+  }
 }

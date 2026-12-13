@@ -5,6 +5,8 @@ import type { CustomerNameExtraction } from './voiceNlp.js';
 import { sliceBeforeNextFieldCue } from './voiceNlp.js';
 import { normalizeSpeechDateTimeTokens } from './voiceDateTime.js';
 import { isVoiceActionCancelUtterance } from './voiceActionCancel.js';
+import { isJobReviewApprovalPhrase } from './voiceReviewConfirm.js';
+import { extractCorrectedMoneyAmount } from './voiceMoneyCorrections.js';
 
 export type JobVoiceDraftExtracted = ParsedVoiceCommand['extracted'];
 
@@ -78,7 +80,14 @@ export function parseDraftFieldCorrections(
   const costKar = lower.match(/\b(\d{2,7})\s*(?:kar\s*do|kardo|kr\s*do|set\s*kar(?:\s*do)?)\b/);
   const costPlain = lower.match(/^(?:₹|rs\.?|inr)?\s*(\d{2,7})\s*(?:rupaye|rupees|rs)?\s*$/i);
   const amounts = nlp.extractAmounts(normalized);
-  if (costKar) {
+  const corrected = extractCorrectedMoneyAmount(normalized, {
+    field: 'estimate',
+    priorValue: current.estimatedCost,
+  });
+  if (corrected.amount != null && (hasCorrectionCue(lower) || costKar || costPlain || amounts.estimatedCost)) {
+    patch.estimatedCost = corrected.amount;
+    touched = true;
+  } else if (costKar) {
     patch.estimatedCost = Number(costKar[1]);
     touched = true;
   } else if (costPlain) {
@@ -149,7 +158,11 @@ export function parseDraftFieldCorrections(
   const timeKar =
     /\b(\d{1,2})(?::(\d{2}))?\s*(?:baje|am|pm)?\s*(?:kar\s*do|kardo|kr\s*do)\b/i.test(lower) ||
     /\b(subah|dopahar|shaam|kal|kaal|cal|aaj|parso)\b/i.test(lower);
-  if (timeKar || current.appointmentAt) {
+  const hasAppointmentCue =
+    /\b(appointment|appt|baje|am|pm|subah|dopahar|shaam|kal|kaal|cal|aaj|ajj|today|tomorrow|parso|time|samay|waqt|vel)\b/i.test(
+      lower,
+    );
+  if (timeKar || hasAppointmentCue || needsAppointmentDetails(current)) {
     const dayCue = draft ? draftTranscriptDayCue(draft) : '';
     const appt = nlp.extractAppointment(`${dayCue} ${normalized}`.trim());
     if (appt.appointmentAt) {
@@ -173,16 +186,11 @@ function hasCorrectionCue(normalized: string): boolean {
 }
 
 export function isJobReviewConfirmUtterance(normalized: string): boolean {
-  const lower = normalized.toLowerCase().trim();
-  if (!lower) return false;
-  if (hasCorrectionCue(lower) && /\b(name|naam|service|kaam|phone|estimate|appointment|customer)\b/i.test(lower)) {
+  if (!normalized.trim()) return false;
+  if (hasCorrectionCue(normalized.toLowerCase()) && /\b(name|naam|service|kaam|phone|estimate|appointment|customer)\b/i.test(normalized)) {
     return false;
   }
-  if (/^(yes|haan|han|save|confirm|correct|ok|okay|theek|thik|sahi)(\s+hai|\s+ji)?\.?$/i.test(lower)) return true;
-  if (/\b(haan\s+)?sahi\s+hai\b/i.test(lower) && !/\b(nahi|galat|wrong)\b/i.test(lower)) return true;
-  if (/\b(save|confirm)\s+(it|karo|kar|do|please)\b/i.test(lower)) return true;
-  if (/\b(sab|everything)\s+(sahi|correct|theek)\b/i.test(lower)) return true;
-  return false;
+  return isJobReviewApprovalPhrase(normalized);
 }
 
 function isBareNegativeReview(normalized: string): boolean {
@@ -282,11 +290,14 @@ function mergeReviewSegments(
   draft: JobVoiceDraft,
 ): Partial<JobVoiceDraftExtracted> | null {
   const segments = normalized
-    .split(/\s+(?:and|aur)\s+|,\s*/i)
+    .split(/\s+(?:and|aur)\s+|[,;]\s*/i)
     .map((s) => s.trim())
     .filter(Boolean);
   if (segments.length <= 1) {
-    return parseDraftFieldCorrections(normalized, extracted, nlp, draft);
+    const labeled = hydrateFieldsFromClarificationReply(normalized, extracted, [], nlp, draft);
+    const corrections = parseDraftFieldCorrections(normalized, extracted, nlp, draft);
+    if (!labeled && !corrections) return null;
+    return { ...extracted, ...labeled, ...corrections };
   }
   let merged: Partial<JobVoiceDraftExtracted> = { ...extracted };
   let any = false;
@@ -545,7 +556,7 @@ export function finalizeJobDraft(
 
 function splitClarificationClauses(normalized: string): string[] {
   const parts = normalized
-    .split(/\s*,\s*|\s+(?:and|aur)\s+/i)
+    .split(/\s*[,;]\s*|\s+(?:and|aur)\s+/i)
     .map((s) => s.trim())
     .filter(Boolean);
   return parts.length > 1 ? parts : [normalized];

@@ -88,6 +88,7 @@ export type UpdateField = 'appointment' | 'estimate' | 'service' | 'status' | 'c
 
 export type VoiceIntent =
   | 'CREATE_CUSTOMER'
+  | 'UPDATE_CUSTOMER'
   | 'CREATE_JOB'
   | 'UPDATE_JOB_STATUS'
   | 'UPDATE_JOB_APPOINTMENT'
@@ -191,7 +192,7 @@ export interface VoiceConversationPayload {
 
 export interface VoiceUpdateDraftPayload {
   draftId: string;
-  action: 'UPDATE_JOB_FIELD' | 'UPDATE_JOB_APPOINTMENT';
+  action: 'UPDATE_JOB_FIELD' | 'UPDATE_JOB_APPOINTMENT' | 'UPDATE_CUSTOMER_FIELD';
   jobId: number;
   customerId: number;
   field: 'estimate' | 'service' | 'phone' | 'appointment' | 'status';
